@@ -104,3 +104,9 @@ kdev_install:
 	$(INSTALL_f) Module.symvers $(DESTDIR)$(kmodinstalldir)/scif.symvers
 	$(INSTALL_d) $(DESTDIR)$(kmodincludedir)
 	$(INSTALL_f) include/scif.h $(DESTDIR)$(kmodincludedir)
+
+clean:
+	@rm -f ./*/*.o ./*/.*.o
+	@rm -f ./*/*.o.d ./*/.*.o.d
+	@rm -f ./*/*.o.cmd ./*/.*.o.cmd
+	@rm -f ./modules.order
