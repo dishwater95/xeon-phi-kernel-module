@@ -64,7 +64,7 @@ mic_unpin_user_pages(struct page **pages, uint32_t nf_pages)
 		for (j = 0; j < nf_pages; j++) {
 			if (pages[j]) {
 				SetPageDirty(pages[j]);
-				page_cache_release(pages[j]);
+				put_page(pages[j]);
 			}
 		}
 		kfree(pages);
