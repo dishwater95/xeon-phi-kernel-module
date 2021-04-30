@@ -32,23 +32,23 @@ struct vhost_work;
 typedef void (*vhost_work_fn_t)(struct vhost_work *work);
 
 struct vhost_work {
-	struct list_head	  node;
-	vhost_work_fn_t		  fn;
-	wait_queue_head_t	  done;
-	int			  flushing;
-	unsigned		  queue_seq;
-	unsigned		  done_seq;
+	struct list_head   node;
+	vhost_work_fn_t    fn;
+	wait_queue_head_t  done;
+	int                flushing;
+	unsigned           queue_seq;
+	unsigned           done_seq;
 };
 
 /* Poll a file (eventfd or socket) */
 /* Note: there's nothing vhost specific about this structure. */
 struct vhost_poll {
-	poll_table                table;
-	wait_queue_head_t        *wqh;
-	wait_queue_entry_t              wait;
-	struct vhost_work	  work;
-	unsigned long		  mask;
-	struct vhost_dev	 *dev;
+	poll_table          table;
+	wait_queue_head_t  *wqh;
+	wait_queue_entry_t  wait;
+	struct vhost_work   work;
+	unsigned long       mask;
+	struct vhost_dev   *dev;
 };
 
 void vhost_poll_init(struct vhost_poll *poll, vhost_work_fn_t fn,
