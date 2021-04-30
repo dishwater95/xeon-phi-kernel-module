@@ -106,7 +106,7 @@ kdev_install:
 	$(INSTALL_f) include/scif.h $(DESTDIR)$(kmodincludedir)
 
 clean:
-	@rm -f ./*/*.o ./*/.*.o
+	@rm -f ./*/*.o ./*/.*.o ./*/*/*.o ./*/*/.*.o
 	@rm -f ./*/*.o.d ./*/.*.o.d ./*/*/.*.o.d
-	@rm -f ./*/*.o.cmd ./*/.*.o.cmd
+	@rm -f ./*/*.o.cmd ./*/.*.o.cmd ./*/*/.*.o.cmd
 	@rm -f ./modules.order
