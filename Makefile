@@ -107,6 +107,6 @@ kdev_install:
 
 clean:
 	@rm -f ./*/*.o ./*/.*.o
-	@rm -f ./*/*.o.d ./*/.*.o.d
+	@rm -f ./*/*.o.d ./*/.*.o.d ./*/*/.*.o.d
 	@rm -f ./*/*.o.cmd ./*/.*.o.cmd
 	@rm -f ./modules.order
