@@ -46,6 +46,7 @@
 #ifndef _MIC_SCIF_
 #include "mic_common.h"
 #endif
+#include <linux/nmi.h>
 
 static __always_inline
 void *get_local_va(off_t off, struct reg_range_t *window, size_t len)
