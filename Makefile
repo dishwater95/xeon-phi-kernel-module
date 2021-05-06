@@ -109,4 +109,7 @@ clean:
 	@rm -f ./*/*.o ./*/.*.o ./*/*/*.o ./*/*/.*.o
 	@rm -f ./*/*.o.d ./*/.*.o.d ./*/*/.*.o.d
 	@rm -f ./*/*.o.cmd ./*/.*.o.cmd ./*/*/.*.o.cmd
-	@rm -f ./modules.order
+	@rm -f ./.mic*o.cmd
+	@rm -f ./modules.order ./Module.symvers
+	@rm -rf ./.tmp_versions
+	@rm -f ./mic.mod.* ./mic.o ./mic.ko
