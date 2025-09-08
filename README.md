@@ -29,7 +29,7 @@ installed.
 Now download and compile the updated version of the Intel kernel driver found
 in this repository. Sample compilation output is included below.
 
-    % git clone git://git.subgeniuskitty.com/xeon-phi-kernel-module/
+    % git clone https://github.com/subgeniuskitty/xeon-phi-kernel-module
     % cd xeon-phi-kernel-module/
     % make clean all
     make -C /lib/modules/4.19.0-16-amd64/build M=xeon-phi-kernel-module modules \
