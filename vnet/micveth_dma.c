@@ -796,7 +796,7 @@ micvnet_schedule_dmas(struct work_struct *work)
 	}
 }
 
-int
+netdev_tx_t
 micvnet_xmit(struct sk_buff *skb, struct net_device *dev)
 {
 	struct micvnet_info *vnet_info = (struct micvnet_info*)dev->ml_priv;
@@ -832,13 +832,6 @@ err_exit:
 	return NETDEV_TX_OK;
 }
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(3,2,0)
-static void
-micvnet_multicast_list(struct net_device *dev)
-{
-}
-#endif
-
 static int
 micvnet_set_address(struct net_device *dev, void *p)
 {
@@ -847,7 +840,14 @@ micvnet_set_address(struct net_device *dev, void *p)
 	if (!is_valid_ether_addr(sa->sa_data))
 		return -EADDRNOTAVAIL;
 
-	memcpy(dev->dev_addr, sa->sa_data, ETH_ALEN);
+	/*
+	 * `struct net_device`'s `dev_addr` became `const unsigned char *`
+	 * (`include/linux/netdevice.h`), so the address has to be written
+	 * through the setters in that header: `eth_hw_addr_set()` also records
+	 * `addr_assign_type = NET_ADDR_SET` so sysfs/userspace can tell the
+	 * address was set by the user.
+	 */
+	eth_hw_addr_set(dev, sa->sa_data);
 	return 0;
 }
 
@@ -890,14 +890,22 @@ micvnet_setmac_from_serial(struct net_device *dev)
 {
 	struct micvnet_info *vni = (struct micvnet_info *)dev->ml_priv;
 	char serialnum[17];
+	/*
+	 * `dev->dev_addr` is `const unsigned char *` in modern kernels
+	 * (`include/linux/netdevice.h`), so the computed address is built in a
+	 * local buffer and then installed with `eth_hw_addr_set()`.
+	 */
+	unsigned char mac[ETH_ALEN];
 	int err;
 	
 	mic_get_serial_from_dbox(vni, serialnum);
 #ifdef HOST
-	err = mic_get_mac_from_serial(serialnum, dev->dev_addr, 1);
+	err = mic_get_mac_from_serial(serialnum, mac, 1);
 #else
-	err = mic_get_mac_from_serial(serialnum, dev->dev_addr, 0);
+	err = mic_get_mac_from_serial(serialnum, mac, 0);
 #endif
+	if (!err)
+		eth_hw_addr_set(dev, mac);
 	return err;
 }
 
@@ -906,9 +914,6 @@ static const struct net_device_ops micvnet_netdev_ops = {
 	.ndo_stop		= micvnet_stop_dev,
 	.ndo_start_xmit		= micvnet_xmit,
 	.ndo_validate_addr	= eth_validate_addr,
-#if LINUX_VERSION_CODE < KERNEL_VERSION(3,2,0)
-	.ndo_set_multicast_list = micvnet_multicast_list,
-#endif
 	.ndo_set_mac_address	= micvnet_set_address,
 	.ndo_change_mtu		= micvnet_change_mtu,
 };
@@ -949,8 +954,8 @@ micvnet_init_hw_regs(struct micvnet_info *vnet_info)
 		= (uint32_t *)((unsigned long)mic_ctx->mmio.va +
 			       HOST_SBOX_BASE_ADDRESS + SBOX_SCRATCH14);
 #else
-	vnet_info->vi_sbox = ioremap_nocache(SBOX_BASE, SBOX_MMIO_LENGTH);
-	vnet_info->vi_dbox = ioremap_nocache(DBOX_BASE, SBOX_MMIO_LENGTH);
+	vnet_info->vi_sbox = ioremap(SBOX_BASE, SBOX_MMIO_LENGTH);
+	vnet_info->vi_dbox = ioremap(DBOX_BASE, SBOX_MMIO_LENGTH);
 	if (!vnet_info->vi_sbox) {
 		printk(KERN_ERR "%s: NULL SBOX ptr\n", __func__);
 		return -ENOMEM;
@@ -1000,7 +1005,7 @@ micvnet_init_interrupts(struct micvnet_info *vnet_info)
 				      micvnet_host_doorbell_intr_handler))) {
 #else
 	if ((ret = request_irq(get_sbox_irq(VNET_SBOX_INT_IDX),
-				micvnet_host_intr_handler, IRQF_DISABLED,
+				micvnet_host_intr_handler, 0,
 				"vnet intr", vnet_info))) {
 #endif
 		printk(KERN_ERR "%s: interrupt registration failed\n", __func__);
@@ -1032,13 +1037,8 @@ micvnet_init_netdev(struct micvnet_info *vnet_info)
 	int ret = 0;
 
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3,17,0))
 	if ((dev_vnet = (struct net_device *)alloc_netdev(sizeof(struct micvnet_info), "mic%d",
 					   NET_NAME_UNKNOWN, micvnet_setup)) == NULL) {
-#else
-	if ((dev_vnet = (struct net_device *)alloc_netdev(sizeof(struct micvnet_info), "mic%d", 
-					   micvnet_setup)) == NULL) {
-#endif
 		printk(KERN_ERR "%s: alloc_netdev failed\n", __func__);
 		return -ENOMEM;
 	}
@@ -1047,7 +1047,11 @@ micvnet_init_netdev(struct micvnet_info *vnet_info)
 	dev_vnet->ml_priv = vnet_info;
 
 	if (micvnet_setmac_from_serial(dev_vnet))
-		random_ether_addr(dev_vnet->dev_addr);
+		/*
+		 * `dev_addr` is const, so use the setter that also flags the
+		 * address as randomly assigned (`include/linux/etherdevice.h`).
+		 */
+		eth_hw_addr_random(dev_vnet);
 
 	dev_vnet->rtnl_link_ops = &micvnet_link_ops;
 
@@ -1081,7 +1085,7 @@ micvnet_init_msg_rings(struct micvnet_info *vnet_info)
 		return -ENOMEM;
 	}
 	vnet_info->ring_ptr
-		= ioremap_nocache(vnet_info->vi_rp_phys, 
+		= ioremap(vnet_info->vi_rp_phys, 
 				       sizeof(struct micvnet_msg_ring_pair));
 	if (!vnet_info->ring_ptr) {
 		printk(KERN_ERR "%s: NULL ring ptr\n", __func__);

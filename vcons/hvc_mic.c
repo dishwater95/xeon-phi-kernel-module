@@ -221,7 +221,7 @@ static int __init hvc_mic_init(void)
 		vcons_info.mic_hdr = (struct vcons_mic_header *)hvc_buf;
 	}
 
-	vcons_info.hdr = hdr = ioremap_nocache(vcons_hdr_addr, 
+	vcons_info.hdr = hdr = ioremap(vcons_hdr_addr, 
 			sizeof(struct vcons_buf));
 	if (!hdr) {
 		printk(KERN_ERR "unable to map vcons header\n");
@@ -251,7 +251,7 @@ static int __init hvc_mic_init(void)
 	}
 	memcpy_fromio(&tmp_hdr, hdr, sizeof(struct vcons_buf));
 
-	if (!(vcons_info.vcons_op_buf = ioremap_nocache(tmp_hdr.o_buf_dma_addr, 
+	if (!(vcons_info.vcons_op_buf = ioremap(tmp_hdr.o_buf_dma_addr, 
 							tmp_hdr.o_size))) {
 		printk(KERN_ERR "unable to map vcons output buffer\n");
 		err = -ENOMEM;

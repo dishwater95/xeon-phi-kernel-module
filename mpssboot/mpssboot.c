@@ -223,7 +223,7 @@ mpssboot_init(void)
 	int result;
 
 	alloc_chrdev_region(&dev, 0, 2, "micnotify");
-	class = class_create(THIS_MODULE, "micnotify");
+	class = class_create("micnotify");
 	class->devnode = mpssboot_devnode;
 	mbdev = device_create(class, NULL, dev, NULL, "notify");
 

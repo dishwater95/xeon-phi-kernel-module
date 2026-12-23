@@ -427,7 +427,7 @@ static int __devinit virtblk_probe(struct virtio_device *vdev)
 	sg_init_table(vblk->sg, vblk->sg_elems);
 
 	/* map sbox */
-	vblk->sbox = ioremap_nocache(SBOX_BASE, SBOX_MMIO_LENGTH);
+	vblk->sbox = ioremap(SBOX_BASE, SBOX_MMIO_LENGTH);
 	if (!vblk->sbox) {
 		printk(KERN_ERR "%s: NULL SBOX ptr\n", __func__);
 		err = -ENOMEM;
@@ -809,7 +809,7 @@ static int __init init(void)
 	  return -ENODEV;
 	  goto free_mic_virtblk;
 	}
-	vb_shared = ioremap_nocache(virtio_addr, sizeof(*vb_shared));
+	vb_shared = ioremap(virtio_addr, sizeof(*vb_shared));
 	if (vb_shared == NULL) {
 	  ret = -ENODEV;
 	  goto free_mic_virtblk;

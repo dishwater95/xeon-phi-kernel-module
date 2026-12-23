@@ -144,7 +144,7 @@ micveth_multicast_list(struct net_device *dev)
 #ifdef HOST
 #else
 /* Enqueues an skb for transmission. This is necessary because micveth_xmit is called in
-   interrupt context and we cannot call ioremap_nocache from interrupt context. */
+   interrupt context and we cannot call ioremap from interrupt context. */
 static int
 micveth_xmit_enqueue(struct sk_buff *skb, struct net_device *dev, micveth_info_t *veth_info)
 {
@@ -203,7 +203,7 @@ micveth_xmit_dequeue(struct net_device *dev, micveth_info_t *veth_info)
 		}
 
 		desc = &tx_queue->rq_descs[tx_queue->rq_tail];
-		dst = ioremap_nocache(desc->rd_phys, skb->len);
+		dst = ioremap(desc->rd_phys, skb->len);
 		if (!dst) {
 			tx_queue->rq_tail = (tx_queue->rq_tail + 1) % tx_queue->rq_length;
 			dev_kfree_skb(skb);
@@ -324,24 +324,28 @@ static const struct net_device_ops veth_netdev_ops = {
 static void
 micveth_setup(struct net_device *dev)
 {
-#if LINUX_VERSION_CODE <= KERNEL_VERSION(2,6,28)
-	dev->hard_start_xmit = micveth_xmit;
-	dev->set_multicast_list = micveth_multicast_list;
-	dev->set_mac_address = micveth_set_address;
-#endif
 	ether_setup(dev);
 
 	/* Initialize the device structure. */
-#if LINUX_VERSION_CODE > KERNEL_VERSION(2,6,28)
 	dev->netdev_ops = &veth_netdev_ops;
-#endif
-	dev->destructor = free_netdev;
+	/*
+	 * `net_device::destructor` was replaced by `priv_destructor` plus
+	 * `needs_free_netdev` (`include/linux/netdevice.h`); this driver still
+	 * frees the netdev itself in `micveth_remove_int`, so the kernel must
+	 * not free it as well.
+	 */
+	dev->priv_destructor = free_netdev;
+	dev->needs_free_netdev = false;
 
 	/* Fill in device structure with ethernet-generic values. */
 	dev->mtu = (MICVETH_MAX_PACKET_SIZE);
 	dev->tx_queue_len = 0;
 	dev->flags &= ~IFF_MULTICAST;
-	random_ether_addr(dev->dev_addr);
+	/*
+	 * `dev_addr` is `const unsigned char *` now, so generate the random
+	 * address through the setter in `include/linux/etherdevice.h`.
+	 */
+	eth_hw_addr_random(dev);
 }
 
 static int
@@ -368,7 +372,7 @@ micveth_probe_int(micveth_info_t *veth_info, mic_ctx_t *mic_ctx)
 	struct net_device *dev_veth;
 	int err = 0;
 
-	veth_info->vi_sbox = ioremap_nocache(SBOX_BASE, SBOX_MMIO_LENGTH);
+	veth_info->vi_sbox = ioremap(SBOX_BASE, SBOX_MMIO_LENGTH);
 	veth_info->vi_scratch14 = (uint32_t *)(veth_info->vi_sbox + SBOX_SCRATCH14);
 	veth_info->vi_scratch15 = (uint32_t *)(veth_info->vi_sbox + SBOX_SCRATCH14);
 	writel(0x55, veth_info->vi_sbox + SBOX_DCR);
@@ -606,7 +610,7 @@ micveth_clientpoll(struct work_struct *work)
 			veth_info->vi_ring.phys = ((uint64_t)(scratch15 & 0xffff) << 32) | scratch14;
 			veth_info->vi_ring.phys |= (1ULL << 39);
 			veth_info->vi_ring.length = sizeof(veth_ring_t);
-			veth_info->ring_ptr = ioremap_nocache(veth_info->vi_ring.phys, veth_info->vi_ring.length);
+			veth_info->ring_ptr = ioremap(veth_info->vi_ring.phys, veth_info->vi_ring.length);
 			BUG_ON(veth_info->ring_ptr == NULL);
 
 			printk("micveth_clientpoll(): VETH_STATE_LINKUP\n");
@@ -673,7 +677,7 @@ _micveth_process_descriptors(micveth_info_t *veth_info)
 		veth_info->vi_netdev->stats.rx_packets++;
 		veth_info->vi_netdev->stats.rx_bytes += desc.rd_length;
 
-		pkt = ioremap_nocache(desc.rd_phys, desc.rd_length);
+		pkt = ioremap(desc.rd_phys, desc.rd_length);
 		if (pkt == NULL) {
 			veth_info->vi_netdev->stats.rx_dropped++;
 			goto update_ring;

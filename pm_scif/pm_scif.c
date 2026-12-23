@@ -316,7 +316,7 @@ spm_dev_init(void)
 	if (err)
 		goto err;
 
-	spmclass = class_create(THIS_MODULE, "spm");
+	spmclass = class_create("spm");
 	if (IS_ERR(spmclass)) {
 		err = PTR_ERR(spmclass);
 		goto err;
