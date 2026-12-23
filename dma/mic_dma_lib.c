@@ -215,7 +215,7 @@ alloc_dma_desc_ring_mem(struct dma_channel *ch, struct mic_dma_ctx_t *dma_ctx)
 	micscif_pci_dev(dma_ctx->device_num, &pdev);
 	ch->desc_ring_phys = mic_map_single(dma_ctx->device_num - 1, pdev, (void *)ch->desc_ring,
 			(DMA_DESC_RING_SIZE * sizeof(*ch->desc_ring)) + PAGE_SIZE);
-	BUG_ON(pci_dma_mapping_error(pdev, ch->desc_ring_phys));
+	BUG_ON(dma_mapping_error(&pdev->dev, ch->desc_ring_phys));
 #endif
 }
 
@@ -390,7 +390,7 @@ void mi_mic_dma_chan_set_dstat_wb(struct mic_dma_ctx_t *dma_ctx,
 		micscif_pci_dev(dma_ctx->device_num, &pdev);
 		chan->dstat_wb_phys = mic_map_single(dma_ctx->device_num - 1, pdev, chan->dstat_wb_loc,
 			sizeof(uint32_t));
-		BUG_ON(pci_dma_mapping_error(pdev, chan->dstat_wb_phys));
+		BUG_ON(dma_mapping_error(&pdev->dev, chan->dstat_wb_phys));
 #endif
 	}
 	md_mic_dma_chan_set_dstat_wb(&dma_ctx->dma_dev, chan);
@@ -1356,7 +1356,6 @@ module_init(mic_dma_init);
 module_exit(mic_dma_uninit);
 #endif
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3,10,0))
 static int
 mic_dma_proc_ring_show(struct seq_file *m, void *data)
 {
@@ -1403,7 +1402,7 @@ mic_dma_proc_ring_show(struct seq_file *m, void *data)
 static int
 mic_dma_proc_ring_open(struct inode *inode, struct file *file)
 {
-	return single_open(file, mic_dma_proc_ring_show, PDE_DATA(inode));
+	return single_open(file, mic_dma_proc_ring_show, pde_data(inode));
 }
 
 static int
@@ -1496,6 +1495,7 @@ mic_dma_proc_reg_show(struct seq_file *m, void *data)
 				seq_printf(m," {Type: NOP, 0x%#llx"
 					" %#llx} ",  desc.qwords.qw0,
 						   desc.qwords.qw1);
+				fallthrough;
 			case MEMCOPY:
 				seq_printf(m," {Type: MEMCOPY, SAP:"
 					" 0x%#llx, DAP: %#llx, length: %#llx} ",
@@ -1555,21 +1555,21 @@ mic_dma_proc_reg_show(struct seq_file *m, void *data)
 static int
 mic_dma_proc_reg_open(struct inode *inode, struct file *file)
 {
-	return single_open(file, mic_dma_proc_reg_show, PDE_DATA(inode));
+	return single_open(file, mic_dma_proc_reg_show, pde_data(inode));
 }
 
-struct file_operations micdma_ring_fops = {
-	.open		= mic_dma_proc_ring_open,
-	.read		= seq_read,
-	.llseek		= seq_lseek,
-        .release 	= single_release,
+static const struct proc_ops micdma_ring_fops = {
+	.proc_open	= mic_dma_proc_ring_open,
+	.proc_read	= seq_read,
+	.proc_lseek	= seq_lseek,
+        .proc_release 	= single_release,
 };
 
-struct file_operations micdma_reg_fops = {
-	.open		= mic_dma_proc_reg_open,
-	.read		= seq_read,
-	.llseek		= seq_lseek,
-        .release 	= single_release,
+static const struct proc_ops micdma_reg_fops = {
+	.proc_open	= mic_dma_proc_reg_open,
+	.proc_read	= seq_read,
+	.proc_lseek	= seq_lseek,
+        .proc_release 	= single_release,
 };
 
 static void
@@ -1586,199 +1586,6 @@ mic_dma_proc_init(struct mic_dma_ctx_t *dma_ctx)
 		printk("micdma: unable to register /proc/%s\n", name);
 
 }
-#else // LINUX VERSION
-static int
-mic_dma_proc_read_fn(char *buf, char **start, off_t offset, int count, int *eof, void *data)
-{
-	struct mic_dma_ctx_t *dma_ctx = data;
-	int i, len = 0;
-	struct compl_buf_ring *ring;
-
-	len += sprintf(buf + len, "Intr rings\n");
-	len += sprintf(buf + len, "%-10s%-12s%-12s%-12s%-25s%-18s%-25s\n",
-		       "Chan", "Head", "Tail", "Size", "Tail loc", "Actual tail", "In Use");
-	for (i = first_dma_chan(); i <= last_dma_chan(); i++) {
-		ring = &dma_ctx->dma_channels[i].intr_ring.ring;
-		len += sprintf(buf + len, "%-#10x%-#12x%-#12x%-#12x%-#25llx%-#18x%-#18x\n",
-			i, ring->head, ring->tail, ring->size,
-			ring->tail_location, *(int*)ring->tail_location,
-			atomic_read(&dma_ctx->dma_channels[i].flags));
-	}
-	len += sprintf(buf + len, "Poll rings\n");
-	len += sprintf(buf + len, "%-10s%-12s%-12s%-12s%-25s%-18s\n",
-		       "Chan", "Head", "Tail", "Size", "Tail loc", "Actual tail");
-	for (i = first_dma_chan(); i <= last_dma_chan(); i++) {
-		ring = &dma_ctx->dma_channels[i].poll_ring;
-		len += sprintf(buf + len, "%-#10x%-#12x%-#12x%-#12x%-#25llx%-#18x\n",
-			       i, ring->head, ring->tail, ring->size,
-			       ring->tail_location, *(int*)ring->tail_location);
-	}
-	len += sprintf(buf + len, "Next_Write_Index\n");
-	len += sprintf(buf + len, "%-10s%-12s\n", "Chan", "Next_Write_Index");
-	for (i = 0; i < MAX_NUM_DMA_CHAN; i++) {
-		len += sprintf(buf + len, "%-#10x%-#12llx\n",
-			       i, dma_ctx->dma_channels[i].next_write_index);
-	}
-	return len;
-}
-
-static int
-mic_dma_proc_read_registers_fn(char *buf, char **start, off_t offset, int count,
-							   int *eof, void *data)
-{
-	int i, j, chan_num, size, dtpr, len = 0;
-	struct mic_dma_ctx_t *dma_ctx = data;
-	struct mic_dma_device *dma_dev = &dma_ctx->dma_dev;
-	struct dma_channel *curr_chan;
-	union md_mic_dma_desc desc;
-
-	len += sprintf(buf + len, "========================================"
-				"=======================================\n");
-	len += sprintf(buf + len, "SBOX_DCR: %#x\n",
-				mic_sbox_read_mmio(dma_dev->mm_sbox, SBOX_DCR));
-	len += sprintf(buf + len, "DMA Channel Registers\n");
-	len += sprintf(buf + len, "========================================"
-				"=======================================\n");
-	len += sprintf(buf + len, "%-10s| %-10s %-10s %-10s %-10s %-10s %-10s"
-#ifdef CONFIG_MK1OM
-				  " %-10s %-11s %-14s %-10s"
-#endif
-				"\n", "Channel", "DCAR", "DTPR", "DHPR",
-					"DRAR_HI", "DRAR_LO",
-#ifdef CONFIG_MK1OM
-					"DSTATWB_LO", "DSTATWB_HI", "DSTAT_CHERR", "DSTAT_CHERRMSK",
-#endif
-					"DSTAT");
-	len += sprintf(buf + len, "========================================"
-				"=======================================\n");
-
-#ifdef _MIC_SCIF_
-	for (i = 0; i < MAX_NUM_DMA_CHAN; i++) {
-#else
-	for (i = first_dma_chan(); i <= last_dma_chan(); i++) {
-#endif
-		curr_chan = &dma_ctx->dma_channels[i];
-		chan_num = curr_chan->ch_num;
-		len += sprintf(buf + len, "%-10i| %-#10x %-#10x %-#10x %-#10x"
-			" %-#10x"
-#ifdef CONFIG_MK1OM
-			" %-#10x %-#11x %-#10x %-#14x"
-#endif
-			" %-#10x\n", chan_num,
-			md_mic_dma_read_mmio(dma_dev, chan_num, REG_DCAR),
-			md_mic_dma_read_mmio(dma_dev, chan_num, REG_DTPR),
-			md_mic_dma_read_mmio(dma_dev, chan_num, REG_DHPR),
-			md_mic_dma_read_mmio(dma_dev, chan_num, REG_DRAR_HI),
-			md_mic_dma_read_mmio(dma_dev, chan_num, REG_DRAR_LO),
-#ifdef CONFIG_MK1OM
-			md_mic_dma_read_mmio(dma_dev, chan_num, REG_DSTATWB_LO),
-			md_mic_dma_read_mmio(dma_dev, chan_num, REG_DSTATWB_HI),
-			md_mic_dma_read_mmio(dma_dev, chan_num, REG_DCHERR),
-			md_mic_dma_read_mmio(dma_dev, chan_num, REG_DCHERRMSK),
-#endif
-			md_mic_dma_read_mmio(dma_dev, chan_num, REG_DSTAT));
-	}
-
-	len += sprintf(buf + len, "\nDMA Channel Descriptor Rings\n");
-	len += sprintf(buf + len, "========================================"
-				"=======================================\n");
-
-	for (i = first_dma_chan(); i <= last_dma_chan(); i++) {
-		curr_chan = &dma_ctx->dma_channels[i];
-		chan_num = curr_chan->ch_num;
-		dtpr = md_mic_dma_read_mmio(dma_dev, chan_num, REG_DTPR);
-		len += sprintf(buf + len,  "Channel %i: [", chan_num);
-		size = ((int) md_mic_dma_read_mmio(dma_dev, chan_num, REG_DHPR)
-			- dtpr) % curr_chan->chan->num_desc_in_ring;
-		/*
-		 * In KNC B0, empty condition is tail = head -1
-		 */
-		if (mic_hw_family(dma_ctx->device_num) == FAMILY_KNC &&
-			mic_hw_stepping(dma_ctx->device_num) >= KNC_B0_STEP)
-			size -= 1;
-
-		for (j = 0; j < size; j++) {
-			desc = curr_chan->desc_ring[(j+dtpr) % 
-				curr_chan->chan->num_desc_in_ring];	
-
-			switch (desc.desc.nop.type){
-			case NOP:
-				len += sprintf(buf + len," {Type: NOP, 0x%#llx"
-					" %#llx} ",  desc.qwords.qw0,
-						   desc.qwords.qw1);
-			case MEMCOPY:
-				len += sprintf(buf + len," {Type: MEMCOPY, SAP:"
-					" 0x%#llx, DAP: %#llx, length: %#llx} ",
-					  (uint64_t) desc.desc.memcopy.sap,
-					  (uint64_t) desc.desc.memcopy.dap,
-					  (uint64_t) desc.desc.memcopy.length);
-				break;
-			case STATUS:
-				len += sprintf(buf + len," {Type: STATUS, data:"
-					" 0x%#llx, DAP: %#llx, intr: %lli} ",
-					(uint64_t) desc.desc.status.data,
-					(uint64_t) desc.desc.status.dap,
-					(uint64_t) desc.desc.status.intr);
-				break;
-			case GENERAL:
-				len += sprintf(buf + len," {Type: GENERAL, "
-					"DAP: %#llx, dword: %#llx} ",
-					(uint64_t) desc.desc.general.dap,
-					(uint64_t) desc.desc.general.data);
-				break;
-			case KEYNONCECNT:
-				len += sprintf(buf + len," {Type: KEYNONCECNT, sel: "
-					"%lli, h: %lli, index: %lli, cs: %lli,"
-					" value: %#llx} ",
-						(uint64_t) desc.desc.keynoncecnt.sel,
-						(uint64_t) desc.desc.keynoncecnt.h,
-						(uint64_t) desc.desc.keynoncecnt.index,
-						(uint64_t) desc.desc.keynoncecnt.cs,
-						(uint64_t) desc.desc.keynoncecnt.data);
-				break;
-			case KEY:
-				len += sprintf(buf + len," {Type: KEY, dest_ind"
-					   "ex: %lli, ski: %lli, skap: %#llx ",
-						(uint64_t) desc.desc.key.di,
-						(uint64_t) desc.desc.key.ski,
-						(uint64_t) desc.desc.key.skap);
-				break;
-			default:
-				len += sprintf(buf + len," {Uknown Type=%lli ,"
-				 "%#llx %#llx} ",(uint64_t)  desc.desc.nop.type,
-						(uint64_t) desc.qwords.qw0,
-						(uint64_t) desc.qwords.qw1);
-			}
-		}
-		len += sprintf(buf + len,  "]\n");
-		if (mic_hw_family(dma_ctx->device_num) == FAMILY_KNC &&
-		    mic_hw_stepping(dma_ctx->device_num) >= KNC_B0_STEP &&
-		    curr_chan->chan->dstat_wb_loc)
-			len += sprintf(buf + len, "DSTAT_WB = 0x%x\n",
-				*((uint32_t*)curr_chan->chan->dstat_wb_loc));
-	}
-	return len;
-}
-
-static void
-mic_dma_proc_init(struct mic_dma_ctx_t *dma_ctx)
-{
-	struct proc_dir_entry *dma_proc;
-	char name[64];
-
-	snprintf(name, 63, "%s%d", proc_dma_ring, dma_ctx->device_num);
-	if ((dma_proc = create_proc_entry(name,  S_IFREG | S_IRUGO, NULL)) != NULL) {
-		dma_proc->read_proc = mic_dma_proc_read_fn;
-		dma_proc->data      = dma_ctx;
-	}
-	snprintf(name, 63, "%s%d", proc_dma_reg, dma_ctx->device_num);
-	if ((dma_proc = create_proc_entry(name, S_IFREG | S_IRUGO, NULL)) != NULL) {
-		dma_proc->read_proc = mic_dma_proc_read_registers_fn;
-		dma_proc->data      = dma_ctx;
-	}
-
-}
-#endif // LINUX VERSION
 
 static void
 mic_dma_proc_uninit(struct mic_dma_ctx_t *dma_ctx)

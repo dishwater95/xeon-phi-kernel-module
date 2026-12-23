@@ -43,12 +43,11 @@
 #include <linux/file.h>
 #include <linux/hrtimer.h>
 #include <linux/module.h>
+#include <linux/timekeeping.h>
 
 #include "mic/micscif.h"
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3,10,0))
 #include <linux/sched/rt.h>
-#endif
 
 struct poll_table_page {
 	struct poll_table_page *next;
@@ -70,7 +69,7 @@ struct poll_table_page {
 
 #define MAX_SLACK	(100 * NSEC_PER_MSEC)
 
-static long __estimate_accuracy(struct timespec *tv)
+static long __estimate_accuracy(struct timespec64 *tv)
 {
 	long slack;
 	int divfactor = 1000;
@@ -93,10 +92,10 @@ static long __estimate_accuracy(struct timespec *tv)
 	return slack;
 }
 
-static long estimate_accuracy(struct timespec *tv)
+static long estimate_accuracy(struct timespec64 *tv)
 {
 	unsigned long ret;
-	struct timespec now;
+	struct timespec64 now;
 
 	/*
 	 * Realtime tasks get a slack of 0 for obvious reasons.
@@ -105,8 +104,8 @@ static long estimate_accuracy(struct timespec *tv)
 	if (rt_task(current))
 		return 0;
 
-	ktime_get_ts(&now);
-	now = timespec_sub(*tv, now);
+	ktime_get_ts64(&now);
+	now = timespec64_sub(*tv, now);
 	ret = __estimate_accuracy(&now);
 	if (ret < current->timer_slack_ns)
 		return current->timer_slack_ns;
@@ -237,18 +236,14 @@ static void __pollwait(struct file *filp __attribute__((unused)), wait_queue_hea
 		return;
 	entry->filp = NULL;
 	entry->wait_address = wait_address;
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3,10,0))
 	entry->key = p->_key;
-#else
-	entry->key = p->key;
-#endif
 	init_waitqueue_func_entry(&entry->wait, pollwake);
 	entry->wait.private = pwq;
 	add_wait_queue(wait_address, &entry->wait);
 }
 
-int poll_schedule_timeout(struct poll_wqueues *pwq, int state,
-			  ktime_t *expires, unsigned long slack)
+static int poll_schedule_timeout(struct poll_wqueues *pwq, int state,
+				 ktime_t *expires, unsigned long slack)
 {
 	int rc = -EINTR;
 
@@ -268,11 +263,7 @@ int poll_schedule_timeout(struct poll_wqueues *pwq, int state,
 	 * this problem doesn't exist for the first iteration as
 	 * add_wait_queue() has full barrier semantics.
 	 */
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4,2,0))
 	smp_store_mb(pwq->triggered, 0);
-#else
-	set_mb(pwq->triggered, 0);
-#endif
 
 	return rc;
 }
@@ -300,11 +291,7 @@ static inline unsigned int do_pollfd(struct scif_pollepd *pollfd, poll_table *pw
 		mask = POLLNVAL;
 		mask = DEFAULT_POLLMASK;
 		if (pwait)
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3,10,0))
 			pwait->_key = pollfd->events | POLLERR | POLLHUP;
-#else
-			pwait->key = pollfd->events | POLLERR | POLLHUP;
-#endif
 		mask = scif_poll_kernel(pwait, epd);
 		/* Mask out unneeded events. */
 		mask &= pollfd->events | POLLERR | POLLHUP;
@@ -315,7 +302,7 @@ static inline unsigned int do_pollfd(struct scif_pollepd *pollfd, poll_table *pw
 }
 
 static int do_poll(unsigned int nfds,  struct scif_pollepd *ufds,
-		   struct poll_wqueues *wait, struct timespec *end_time)
+		   struct poll_wqueues *wait, struct timespec64 *end_time)
 {
 	poll_table* pt = &wait->pt;
 	ktime_t expire, *to = NULL;
@@ -364,7 +351,7 @@ static int do_poll(unsigned int nfds,  struct scif_pollepd *ufds,
 		 * pointer to the expiry value.
 		 */
 		if (end_time && !to) {
-			expire = timespec_to_ktime(*end_time);
+			expire = timespec64_to_ktime(*end_time);
 			to = &expire;
 		}
 
@@ -375,7 +362,7 @@ static int do_poll(unsigned int nfds,  struct scif_pollepd *ufds,
 }
 
 static int do_scif_poll(struct scif_pollepd *ufds, unsigned int nfds,
-		struct timespec *end_time)
+		struct timespec64 *end_time)
 {
 	struct poll_wqueues table;
  	int epdcount;
@@ -388,45 +375,45 @@ static int do_scif_poll(struct scif_pollepd *ufds, unsigned int nfds,
 }
 
 /*
- * Add two timespec values and do a safety check for overflow.
+ * Add two timespec64 values and do a safety check for overflow.
  * It's assumed that both values are valid (>= 0)
  */
-static struct timespec scif_timespec_add_safe(const struct timespec lhs,
-				  const struct timespec rhs)
+static struct timespec64 scif_timespec_add_safe(const struct timespec64 lhs,
+				  const struct timespec64 rhs)
 {
-	struct timespec res;
+	struct timespec64 res;
 
-	set_normalized_timespec(&res, lhs.tv_sec + rhs.tv_sec,
+	set_normalized_timespec64(&res, lhs.tv_sec + rhs.tv_sec,
 				lhs.tv_nsec + rhs.tv_nsec);
 
 	if (res.tv_sec < lhs.tv_sec || res.tv_sec < rhs.tv_sec)
-		res.tv_sec = TIME_T_MAX;
+		res.tv_sec = TIME64_MAX;
 
 	return res;
 }
 /**
  * poll_select_set_timeout - helper function to setup the timeout value
- * @to:		pointer to timespec variable for the final timeout
+ * @to:		pointer to timespec64 variable for the final timeout
  * @sec:	seconds (from user space)
  * @nsec:	nanoseconds (from user space)
  *
- * Note, we do not use a timespec for the user space value here, That
+ * Note, we do not use a timespec64 for the user space value here, That
  * way we can use the function for timeval and compat interfaces as well.
  *
  * Returns -EINVAL if sec/nsec are not normalized. Otherwise 0.
  */
-static int scif_poll_select_set_timeout(struct timespec *to, long sec, long nsec)
+static int scif_poll_select_set_timeout(struct timespec64 *to, long sec, long nsec)
 {
-	struct timespec ts = {.tv_sec = sec, .tv_nsec = nsec};
+	struct timespec64 ts = {.tv_sec = sec, .tv_nsec = nsec};
 
-	if (!timespec_valid(&ts))
+	if (!timespec64_valid(&ts))
 		return -EINVAL;
 
 	/* Optimize for the zero timeout value here */
 	if (!sec && !nsec) {
 		to->tv_sec = to->tv_nsec = 0;
 	} else {
-		ktime_get_ts(to);
+		ktime_get_ts64(to);
 		*to = scif_timespec_add_safe(*to, ts);
 	}
 	return 0;
@@ -434,7 +421,7 @@ static int scif_poll_select_set_timeout(struct timespec *to, long sec, long nsec
 
 int scif_poll(struct scif_pollepd *ufds, unsigned int nfds, long timeout_msecs)
 {
-	struct timespec end_time, *to = NULL;
+	struct timespec64 end_time, *to = NULL;
 	if (timeout_msecs >= 0) {
 		to = &end_time;
 		scif_poll_select_set_timeout(to, timeout_msecs / MSEC_PER_SEC,

@@ -1643,7 +1643,7 @@ scif_user_send(scif_epd_t epd, void *msg, int len, int flags)
 	int sent_len = 0;
 	char *tmp;
 	int loop_len;
-	int chunk_len = min(len, (1 << (MAX_ORDER + PAGE_SHIFT - 1)));;
+	int chunk_len = min(len, (1 << (MAX_PAGE_ORDER + PAGE_SHIFT)));;
 	pr_debug("SCIFAPI send (U): ep %p %s\n", ep, scif_ep_states[ep->state]);
 
 	if (!len)
@@ -1708,7 +1708,7 @@ scif_user_recv(scif_epd_t epd, void *msg, int len, int flags)
 	int recv_len = 0;
 	char *tmp;
 	int loop_len;
-	int chunk_len = min(len, (1 << (MAX_ORDER + PAGE_SHIFT - 1)));;
+	int chunk_len = min(len, (1 << (MAX_PAGE_ORDER + PAGE_SHIFT)));;
 	pr_debug("SCIFAPI recv (U): ep %p %s\n", ep, scif_ep_states[ep->state]);
 
 	if (!len)
@@ -1971,23 +1971,34 @@ __scif_pin_pages(void *addr, size_t len, int *out_prot,
 		prot |= SCIF_PROT_WRITE;
 retry:
 		mm = current->mm;
-		down_write(&mm->mmap_sem);
+		down_write(&mm->mmap_lock);
 		if (ulimit) {
 			err = __scif_check_inc_pinned_vm(mm, nr_pages);
 			if (err) {
-				up_write(&mm->mmap_sem);
+				up_write(&mm->mmap_lock);
 				pinned_pages->nr_pages = 0;
 				goto error_unmap;
 			}
 		}
 
+		/*
+		 * Linux 5.8 replaced the (write, force) booleans with a gup_flags
+		 * bitmask, and `include/linux/mm.h` has no get_user_pages() variant
+		 * that hands back the containing VMA any more (see
+		 * `include/linux/mm.h`, get_user_pages() there).
+		 *
+		 * `pinned_pages->vma` is allocated in
+		 * `micscif_rma_create_endpoint`/`micscif_rma_destroy_tcw_ep` in
+		 * `micscif/micscif_rma.c` but never read, so there is nothing to
+		 * populate: leave it NULL. `get_user_pages()` still requires the
+		 * mmap_lock, which we hold for write here.
+		 */
 		pinned_pages->nr_pages = get_user_pages(
 				(uint64_t)addr,
 				nr_pages,
 				prot & SCIF_PROT_WRITE ? FOLL_WRITE : 0,
-				pinned_pages->pages,
-				pinned_pages->vma);
-		up_write(&mm->mmap_sem);
+				pinned_pages->pages);
+		up_write(&mm->mmap_lock);
 		if (nr_pages == pinned_pages->nr_pages) {
 #ifdef RMA_DEBUG
 			atomic_long_add_return(nr_pages, &ms_info.rma_pin_cnt);
@@ -3000,15 +3011,19 @@ scif_mmap(struct vm_area_struct *vma, scif_epd_t epd)
 	 * expand this VMA due to mremap() or swap out these pages since
 	 * the VMA is actually backed by physical pages in the remote
 	 * node's physical memory and not via a struct page.
+	 *
+	 * VM_RESERVED, mentioned above, no longer exists in modern kernels:
+	 * VM_DONTEXPAND and VM_IO already cover the behaviour it stood for, so
+	 * the pre-3.10 #if branch that used VM_RESERVED has been removed.
+	 *
+	 * `include/linux/mm_types.h` makes vm_flags a const union member from
+	 * Linux 6.3 onwards, so flags are changed with vm_flags_set() from
+	 * `include/linux/mm.h` instead of "|=".
 	 */
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3,10,0))
-	vma->vm_flags |= VM_DONTCOPY | VM_DONTEXPAND | VM_DONTDUMP | VM_PFNMAP;
-#else
-	vma->vm_flags |= VM_DONTCOPY | VM_DONTEXPAND | VM_RESERVED | VM_PFNMAP;
-#endif
+	vm_flags_set(vma, VM_DONTCOPY | VM_DONTEXPAND | VM_DONTDUMP | VM_PFNMAP);
 
 	if (!is_self_scifdev(ep->remote_dev))
-		((vma)->vm_flags) |= VM_IO;
+		vm_flags_set(vma, VM_IO);
 
 	/* Map this range of windows */
 	if ((err = micscif_rma_list_mmap(window,

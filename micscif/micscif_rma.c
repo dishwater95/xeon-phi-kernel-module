@@ -57,17 +57,20 @@ void micscif_rma_destroy_tcw(struct rma_mmu_notifier *mmn,
 #ifdef CONFIG_MMU_NOTIFIER
 static void scif_mmu_notifier_release(struct mmu_notifier *mn,
 			struct mm_struct *mm);
+/*
+ * Since Linux 5.10 the invalidate_range_start()/end() callbacks receive a
+ * struct mmu_notifier_range instead of (mm, start, end), and the "blockable"
+ * argument is gone: whether the callback may sleep is now conveyed by
+ * range->flags (MMU_FLAGS_*), and the range carries the event type in
+ * range->event. There is no change_pte callback any more.
+ */
 static int scif_mmu_notifier_invalidate_range_start(struct mmu_notifier *mn,
-				       struct mm_struct *mm,
-				       unsigned long start, unsigned long end,
-				       bool blockable);
+				       const struct mmu_notifier_range *range);
 static void scif_mmu_notifier_invalidate_range_end(struct mmu_notifier *mn,
-				     struct mm_struct *mm,
-				     unsigned long start, unsigned long end);
+				     const struct mmu_notifier_range *range);
 static const struct mmu_notifier_ops scif_mmu_notifier_ops = {
 	.release = scif_mmu_notifier_release,
 	.clear_flush_young = NULL,
-	.change_pte = NULL,/*TODO*/
 	.invalidate_range_start = scif_mmu_notifier_invalidate_range_start,
 	.invalidate_range_end = scif_mmu_notifier_invalidate_range_end};
 
@@ -84,12 +87,11 @@ static void scif_mmu_notifier_release(struct mmu_notifier *mn,
 }
 
 static int scif_mmu_notifier_invalidate_range_start(struct mmu_notifier *mn,
-				       struct mm_struct *mm,
-				       unsigned long start, unsigned long end,
-				       bool blockable)
+				       const struct mmu_notifier_range *range)
 {
 	struct endpt *ep;
 	struct rma_mmu_notifier	*mmn;
+	unsigned long start = range->start, end = range->end;
 	mmn = container_of(mn, struct rma_mmu_notifier, ep_mmu_notifier);
 	ep = mmn->ep;
 	/*
@@ -100,10 +102,12 @@ static int scif_mmu_notifier_invalidate_range_start(struct mmu_notifier *mn,
 	 *     sleep and has to return with -EAGAIN. 0 should be returned
 	 *     otherwise.
 	 *
-	 * The following function executes spin_lock_irqsave(), which feels like it
-	 * qualifies as 'sleep'. However, returning -EAGAIN would require me to
-	 * understand the location and function of all code that calls this
-	 * callback. I do not yet have that understanding.
+	 * The "blockable" argument moved into range->flags
+	 * (MMU_NOTIFIER_RANGE_BLOCKABLE) in Linux 5.10, but the meaning is the
+	 * same. The following function executes spin_lock_irqsave(), which
+	 * feels like it qualifies as 'sleep'. However, returning -EAGAIN would
+	 * require me to understand the location and function of all code that
+	 * calls this callback. I do not yet have that understanding.
 	 *
 	 * For now, maintain the original behavior of calling
 	 * micscif_rma_destroy_tcw() every time, accepting the spinlock. If this
@@ -120,8 +124,7 @@ static int scif_mmu_notifier_invalidate_range_start(struct mmu_notifier *mn,
 }
 
 static void scif_mmu_notifier_invalidate_range_end(struct mmu_notifier *mn,
-				     struct mm_struct *mm,
-				     unsigned long start, unsigned long end)
+				     const struct mmu_notifier_range *range)
 {
 	/* Nothing to do here, everything needed was done in invalidate_range_start */
 	pr_debug("%s\n", __func__);

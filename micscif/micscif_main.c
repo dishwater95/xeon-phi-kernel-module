@@ -317,7 +317,7 @@ static int micscif_setup_base(void)
 		goto unreg_chrdev;
 	}
 
-	micinfo.m_class = class_create(THIS_MODULE, "micscif");
+	micinfo.m_class = class_create("micscif");
 	if (IS_ERR(micinfo.m_class)) {
 		result = PTR_ERR(micinfo.m_class);
 		goto del_m_dev;
@@ -446,7 +446,7 @@ static int micscif_init(void)
 	scif_dev[SCIF_HOST_NODE].sd_node = SCIF_HOST_NODE;
 	scif_dev[SCIF_HOST_NODE].sd_state = SCIFDEV_RUNNING;
 	if (!(scif_dev[SCIF_HOST_NODE].mm_sbox =
-		ioremap_nocache(SBOX_BASE, SBOX_MMIO_LENGTH))) {
+		ioremap(SBOX_BASE, SBOX_MMIO_LENGTH))) {
 		result = -ENOMEM;
 		goto error;
 	}

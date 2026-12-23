@@ -178,7 +178,7 @@ void mic_unmap_single(int bid, struct pci_dev *hwdev, dma_addr_t mic_addr,
 {
 	dma_addr_t dma_addr = mic_to_dma_addr(bid, mic_addr);
 	mic_unmap(bid, mic_addr, size);
-	pci_unmap_single(hwdev, dma_addr, size, PCI_DMA_BIDIRECTIONAL);
+	dma_unmap_single(&hwdev->dev, dma_addr, size, DMA_BIDIRECTIONAL);
 }
 
 void mic_ctx_unmap_single(mic_ctx_t *mic_ctx, dma_addr_t dma_addr,
@@ -195,15 +195,15 @@ dma_addr_t mic_map_single(int bid, struct pci_dev *hwdev, void *p,
 	dma_addr_t mic_addr = 0;
 	dma_addr_t dma_addr;
 
-	dma_addr = pci_map_single(hwdev, p, size, PCI_DMA_BIDIRECTIONAL);
+	dma_addr = dma_map_single(&hwdev->dev, p, size, DMA_BIDIRECTIONAL);
 
-	if (!pci_dma_mapping_error(hwdev, dma_addr))
+	if (!dma_mapping_error(&hwdev->dev, dma_addr))
 		if (!(mic_addr = mic_map(bid, dma_addr, size))) {
 				printk(KERN_ERR "mic_map failed board id %d\
 					     addr %#016llx size %#016zx\n", 
 					     bid, dma_addr, size);
-				pci_unmap_single(hwdev, dma_addr, 
-						       size, PCI_DMA_BIDIRECTIONAL);
+				dma_unmap_single(&hwdev->dev, dma_addr, 
+						       size, DMA_BIDIRECTIONAL);
 	}
 	return mic_addr;
 }

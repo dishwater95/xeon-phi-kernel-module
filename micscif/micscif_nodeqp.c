@@ -475,9 +475,9 @@ init_p2p_info(struct micscif_dev *scifdev, struct micscif_dev *peerdev)
 							num_aper_pages >> (sg_page_shift - PAGE_SHIFT));
 		p2p->sg_nentries[PPI_APER] = num_aper_pages >> (sg_page_shift - PAGE_SHIFT);
 
-		pci_map_sg(mic_ctx->bi_pdev, p2p->ppi_sg[PPI_MMIO], num_mmio_pages, PCI_DMA_BIDIRECTIONAL);
-		pci_map_sg(mic_ctx->bi_pdev, p2p->ppi_sg[PPI_APER], 
-							num_aper_pages >> (sg_page_shift - PAGE_SHIFT), PCI_DMA_BIDIRECTIONAL);
+		dma_map_sg(&mic_ctx->bi_pdev->dev, p2p->ppi_sg[PPI_MMIO], num_mmio_pages, DMA_BIDIRECTIONAL);
+		dma_map_sg(&mic_ctx->bi_pdev->dev, p2p->ppi_sg[PPI_APER], 
+							num_aper_pages >> (sg_page_shift - PAGE_SHIFT), DMA_BIDIRECTIONAL);
 
 		p2p->ppi_pa[PPI_MMIO] = sg_dma_address(p2p->ppi_sg[PPI_MMIO]);
 		p2p->ppi_pa[PPI_APER] = sg_dma_address(p2p->ppi_sg[PPI_APER]);
@@ -881,7 +881,9 @@ scif_nodeadd_resp(struct micscif_dev *scifdev, struct nodemsg *msg)
 		goto interrupt_setup_error;
 	}
 
-	newdev->mm_sbox = ioremap_nocache(msg->payload[1] + SBOX_OFFSET, SBOX_MMIO_LENGTH);
+	/* `ioremap_nocache()` is gone; plain `ioremap()` is non-cached (see
+	 * `arch/x86/include/asm/io.h`). */
+	newdev->mm_sbox = ioremap(msg->payload[1] + SBOX_OFFSET, SBOX_MMIO_LENGTH);
 
 	if (!newdev->mm_sbox) {
 		printk(KERN_ERR "failed to map mmio for %d\n", msg->src.node);
@@ -2795,11 +2797,11 @@ void micscif_destroy_p2p(mic_ctx_t *mic_ctx)
 			p2p->ppi_len[PPI_MMIO] << PAGE_SHIFT);
 		mic_unmap(mic_ctx->bi_id, p2p->ppi_mic_addr[PPI_APER],
 			p2p->ppi_len[PPI_APER] << PAGE_SHIFT);
-		pci_unmap_sg(mic_ctx->bi_pdev, 
-			p2p->ppi_sg[PPI_MMIO], p2p->sg_nentries[PPI_MMIO], PCI_DMA_BIDIRECTIONAL);
+		dma_unmap_sg(&mic_ctx->bi_pdev->dev, 
+			p2p->ppi_sg[PPI_MMIO], p2p->sg_nentries[PPI_MMIO], DMA_BIDIRECTIONAL);
 		micscif_p2p_freesg(p2p->ppi_sg[PPI_MMIO]);
-		pci_unmap_sg(mic_ctx->bi_pdev, 
-			p2p->ppi_sg[PPI_APER], p2p->sg_nentries[PPI_APER], PCI_DMA_BIDIRECTIONAL);
+		dma_unmap_sg(&mic_ctx->bi_pdev->dev, 
+			p2p->ppi_sg[PPI_APER], p2p->sg_nentries[PPI_APER], DMA_BIDIRECTIONAL);
 		micscif_p2p_freesg(p2p->ppi_sg[PPI_APER]);
 		list_del(pos);
 		kfree(p2p);
@@ -2819,11 +2821,11 @@ void micscif_destroy_p2p(mic_ctx_t *mic_ctx)
 					p2p->ppi_len[PPI_MMIO] << PAGE_SHIFT);
 				mic_unmap(mic_ctx_peer->bi_id, p2p->ppi_mic_addr[PPI_APER],
 					p2p->ppi_len[PPI_APER] << PAGE_SHIFT);
-				pci_unmap_sg(mic_ctx_peer->bi_pdev, 
-					p2p->ppi_sg[PPI_MMIO], p2p->sg_nentries[PPI_MMIO], PCI_DMA_BIDIRECTIONAL);
+				dma_unmap_sg(&mic_ctx_peer->bi_pdev->dev, 
+					p2p->ppi_sg[PPI_MMIO], p2p->sg_nentries[PPI_MMIO], DMA_BIDIRECTIONAL);
 				micscif_p2p_freesg(p2p->ppi_sg[PPI_MMIO]);
-				pci_unmap_sg(mic_ctx_peer->bi_pdev, p2p->ppi_sg[PPI_APER], 
-					p2p->sg_nentries[PPI_APER], PCI_DMA_BIDIRECTIONAL);
+				dma_unmap_sg(&mic_ctx_peer->bi_pdev->dev, p2p->ppi_sg[PPI_APER], 
+					p2p->sg_nentries[PPI_APER], DMA_BIDIRECTIONAL);
 				micscif_p2p_freesg(p2p->ppi_sg[PPI_APER]);
 				list_del(pos);
 				kfree(p2p);

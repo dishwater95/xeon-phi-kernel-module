@@ -83,7 +83,7 @@ void *ioremap_remote(off_t off, struct reg_range_t *window,
 		return NULL;
 #endif
 	if (!loopback)
-		ret = ioremap_nocache(phys, len);
+		ret = ioremap(phys, len);
 	else
 		ret = (void *)((uint64_t)phys_to_virt(phys));
 	return ret;
@@ -436,7 +436,9 @@ static int micscif_rma_list_dma_copy_unaligned(struct mic_copy_work *work, uint8
 static inline bool is_local_dma_addr(uint64_t addr)
 {
 #ifdef _MIC_SCIF_
-	return (addr >> PAGE_SHIFT < num_physpages);
+	/* `num_physpages` was removed from the kernel; `get_num_physpages()`
+	 * is the static inline replacement (`include/linux/mm.h`). */
+	return (addr >> PAGE_SHIFT < get_num_physpages());
 #else
 	return is_syspa(addr);
 #endif
@@ -822,7 +824,7 @@ error:
 	return -ENOMEM;
 }
 
-// The timer API introduced in Linux 4.14.0 includes a from_timer() macro built
+// The timer API introduced in Linux 4.14.0 includes a timer_container_of() macro built
 // atop the container_of() macro. As the kernel moves away from using
 // timer_list.data, it quasi-assumes that the timer_list struct will be
 // contained in some larger struct that also contains the data, hence this
@@ -837,7 +839,7 @@ struct softlockup_wrapper {
 static int softlockup_threshold = 60;
 static void avert_softlockup(struct timer_list *timer)
 {
-	struct softlockup_wrapper *container= from_timer(container, timer, timer);
+	struct softlockup_wrapper *container= timer_container_of(container, timer, timer);
 	container->timer_fired = 1;
 }
 
@@ -852,8 +854,16 @@ static void avert_softlockup(struct timer_list *timer)
  */
 static inline void add_softlockup_timer(struct timer_list *timer)
 {
-	timer->expires = jiffies + usecs_to_jiffies(softlockup_threshold * 1000000 / 3);
+	unsigned long expires = jiffies +
+		usecs_to_jiffies(softlockup_threshold * 1000000 / 3);
+
+	/*
+	 * timer_setup() resets the expiry time, so the timer must be armed
+	 * after it has been set up; mod_timer() also re-arms a timer that
+	 * has just expired.
+	 */
 	timer_setup(timer, avert_softlockup, 0);
+	mod_timer(timer, expires);
 }
 
 static inline void del_softlockup_timer(struct timer_list *timer)
@@ -861,7 +871,7 @@ static inline void del_softlockup_timer(struct timer_list *timer)
 	/* We need delete synchronously since the variable being touched by
 	 * timer interrupt is on the stack
 	 */
-	del_timer_sync(timer);
+	timer_delete_sync(timer);
 }
 #endif
 
