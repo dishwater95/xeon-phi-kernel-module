@@ -90,7 +90,7 @@ struct compl_buf_ring {
 
 /* 
  * FIXME:
- * Function calls pci_map_single etc, return type needs to indicate
+ * Function calls dma_map_single etc, return type needs to indicate
  * an error
  */
 static __always_inline void init_ring(struct compl_buf_ring *ring, int size,

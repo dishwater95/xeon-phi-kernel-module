@@ -36,6 +36,8 @@
 #ifndef __MIC_MACADDR_H__
 #define __MIC_MACADDR_H__
 
+#include <linux/kstrtox.h>
+
 #define MAC_RUN_SHIFT	1
 #define MAC_DATE_SHIFT	16
 
@@ -69,18 +71,14 @@
 static int
 mic_get_mac_from_serial(char *serial, unsigned char *mac, int host)
 {
-	unsigned long final;
+	unsigned long final = 0;
 	int y;
 	int ww;
 
 	if ((serial == NULL) || (serial[2] != 'K') || (serial[3] != 'C'))
 		return 1;
 
-#if LINUX_VERSION_CODE > KERNEL_VERSION(2,6,39)
 	y = kstrtoul(&serial[7], 10, &final);	// y is to shutup Suse build
-#else
-	final = simple_strtoul(&serial[7], NULL, 10);
-#endif
 
 	final = final << MAC_RUN_SHIFT;	/* Card side will add one */
 

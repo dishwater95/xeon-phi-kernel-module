@@ -128,7 +128,12 @@ scif_ioremap(phys_addr_t phys, size_t size, struct micscif_dev *dev)
 	if (is_self_scifdev(dev))
 		out_virt = phys_to_virt(phys);
 	else
-		out_virt = ioremap_nocache(phys, size);
+	/*
+	 * `ioremap_nocache()` was removed; `arch/x86/include/asm/io.h` now says
+	 * "The default ioremap() behavior is non-cached", so plain `ioremap()`
+	 * keeps the same uncached semantics for the card MMIO mapping.
+	 */
+		out_virt = ioremap(phys, size);
 
 	return out_virt;
 }
@@ -198,17 +203,17 @@ map_page_into_aperture(phys_addr_t *out_offset,
 		bid = dev->sd_node - 1;
 		hwdev = get_per_dev_ctx(bid)->bi_pdev;
 
-		*out_offset = pci_map_page(hwdev, page, 0x0, PAGE_SIZE, 
-				PCI_DMA_BIDIRECTIONAL);
-		if (pci_dma_mapping_error(hwdev, *out_offset)) {
+		*out_offset = dma_map_page(&hwdev->dev, page, 0x0, PAGE_SIZE, 
+				DMA_BIDIRECTIONAL);
+		if (dma_mapping_error(&hwdev->dev, *out_offset)) {
 			err = -EINVAL;
 		} else {
 			if (!(mic_addr = mic_map(bid, *out_offset, PAGE_SIZE))) {
 				printk(KERN_ERR "mic_map failed board id %d\
 					     addr %#016llx size %#016zx\n", 
 					     bid, *out_offset, PAGE_SIZE);
-				pci_unmap_single(hwdev, *out_offset, 
-						       PAGE_SIZE, PCI_DMA_BIDIRECTIONAL);
+				dma_unmap_single(&hwdev->dev, *out_offset, 
+						       PAGE_SIZE, DMA_BIDIRECTIONAL);
 				err = -EINVAL;
 			} else
 				*out_offset = mic_addr;

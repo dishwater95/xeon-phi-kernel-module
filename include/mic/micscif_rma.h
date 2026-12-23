@@ -57,6 +57,7 @@
 #include <asm/io.h>
 #include <linux/kernel.h>
 #include <linux/mm_types.h>
+#include <linux/mmap_lock.h>
 #include <linux/jiffies.h>
 #include <linux/timer.h>
 #include <linux/irqflags.h>
@@ -832,7 +833,12 @@ static __always_inline void *scif_zalloc(size_t size)
 	if (!align)
 		return NULL;
 
-	if (align <= (1 << (MAX_ORDER + PAGE_SHIFT - 1)))
+	/*
+	 * MAX_ORDER was renamed to MAX_PAGE_ORDER in Linux 6.8. The old
+	 * MAX_ORDER was an exclusive bound, so the largest allocatable block
+	 * is (1 << MAX_PAGE_ORDER) pages wide.
+	 */
+	if (align <= (1 << (MAX_PAGE_ORDER + PAGE_SHIFT)))
 		if ((ret = (void*)__get_free_pages(GFP_KERNEL | __GFP_ZERO,
 						get_order(align))))
 			goto done;
@@ -915,18 +921,23 @@ static inline int __scif_dec_pinned_vm_lock(struct mm_struct *mm,
 {
 	if (mm && nr_pages && mic_ulimit_check) {
 		if (try_lock) {
-			if (!down_write_trylock(&mm->mmap_sem)) {
+			/*
+			 * mmap_lock is still an rw_semaphore, and there is no
+			 * mmap_write_trylock() helper in-tree, so operate on
+			 * the semaphore directly.
+			 */
+			if (!down_write_trylock(&mm->mmap_lock)) {
 				return -1;
 			}
 		} else {
-			down_write(&mm->mmap_sem);
+			mmap_write_lock(mm);
 		}
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 1, 0))
-		mm->pinned_vm -= nr_pages;
-#else
-		mm->locked_vm -= nr_pages;
-#endif
-		up_write(&mm->mmap_sem);
+		/* pinned_vm became an atomic64_t in Linux 5.19 */
+		atomic64_sub(nr_pages, &mm->pinned_vm);
+		if (try_lock)
+			up_write(&mm->mmap_lock);
+		else
+			mmap_write_unlock(mm);
 	}
 	return 0;
 }
@@ -936,23 +947,15 @@ static inline int __scif_check_inc_pinned_vm(struct mm_struct *mm,
 {
 	if (mm && mic_ulimit_check && nr_pages) {
 		unsigned long locked, lock_limit;
-		locked = nr_pages;
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 1, 0))
-		locked += mm->pinned_vm;
-#else
-		locked += mm->locked_vm;
-#endif
+		/* pinned_vm became an atomic64_t in Linux 5.19 */
+		locked = nr_pages + atomic64_read(&mm->pinned_vm);
 		lock_limit = rlimit(RLIMIT_MEMLOCK) >> PAGE_SHIFT;
 		if ((locked > lock_limit) && !capable(CAP_IPC_LOCK)) {
 			pr_debug("locked(%lu) > lock_limit(%lu)\n", 
 				    locked, lock_limit);
 			return -ENOMEM;
 		} else {
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 1, 0))
-			mm->pinned_vm = locked;
-#else
-			mm->locked_vm = locked;
-#endif
+			atomic64_set(&mm->pinned_vm, locked);
 		}
 	}
 	return 0;
