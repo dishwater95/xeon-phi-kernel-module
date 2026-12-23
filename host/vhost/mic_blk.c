@@ -15,8 +15,6 @@
   * Author: Caz Yokoyama <Caz.Yokoyama@intel.com>
   */
 #include <linux/version.h>
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,34) || \
-	defined(RHEL_RELEASE_CODE)
 
 #include <linux/compat.h>
 #include <linux/eventfd.h>
@@ -24,6 +22,7 @@
 #include <linux/virtio_ring.h>
 #include <linux/virtio_net.h>
 #include <linux/virtio_blk.h>
+#include <linux/blkdev.h>
 #include <linux/mmu_context.h>
 #include <linux/miscdevice.h>
 #include <linux/module.h>
@@ -32,6 +31,7 @@
 #include <linux/rcupdate.h>
 #include <linux/file.h>
 #include <linux/fdtable.h>
+#include <linux/fs.h>
 
 #ifndef VIRTIO_RING_F_EVENT_IDX  /* virtio_ring.h of rhel6.0 does not define */
 #define VIRTIO_RING_F_EVENT_IDX		29
@@ -138,18 +138,10 @@ static void handle_io_work(struct work_struct *work)
 		return;
 	}
 
-	if (atomic64_read(&vbio->file->f_count) == 0) {  /* file is closed */
+	if (file_count(vbio->file) == 0) {  /* file is closed */
 		ret = -1;
 	} else if (vbio->type & VIRTIO_BLK_T_FLUSH)  {
-#ifdef RHEL_RELEASE_CODE
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3,10,0))
 		ret = vfs_fsync(vbio->file, 1);
-#else
-		ret = vfs_fsync(vbio->file, vbio->file->f_path.dentry, 1);
-#endif
-#else
-		ret = vfs_fsync(vbio->file, 1);
-#endif
 	} else if (vbio->type & VIRTIO_BLK_T_OUT) {
 		for (iov = vbio->iov; iov < &vbio->iov[vbio->nvecs]; iov++) {
 			iov->iov_base = mic_addr_in_host(aper_va, iov->iov_base);
@@ -471,9 +463,6 @@ static long vhost_blk_set_backend(struct vhost_blk *vblk)
 	vq->log_addr = (u64)bd_info->bi_ctx.aper.va;
 
 	vb_shared = &((struct mic_virtblk *)bd_info->bi_virtio)->vb_shared;
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(3,6,0))
-	virtio_blk_features |= (1U << VIRTIO_BLK_F_FLUSH);
-#endif
 	writel(virtio_blk_features, &vb_shared->host_features);
 	writel(DISK_SEG_MAX, &vb_shared->blk_config.seg_max);
 	writel(MIC_SECTOR_SIZE, &vb_shared->blk_config.blk_size);
@@ -483,7 +472,7 @@ static long vhost_blk_set_backend(struct vhost_blk *vblk)
 		goto _exit_;
 
 	if (S_ISBLK(stat.mode)) {
-	  writel(i_size_read(I_BDEV(vblk->virtblk_file->f_mapping->host)->bd_inode) / MIC_SECTOR_SIZE,
+	  writel(bdev_nr_bytes(file_bdev(vblk->virtblk_file)) / MIC_SECTOR_SIZE,
 			 &vb_shared->blk_config.capacity);
 	} else {
 	  writel(stat.size / MIC_SECTOR_SIZE, &vb_shared->blk_config.capacity);
@@ -660,4 +649,3 @@ void mic_vhost_blk_remove(bd_info_t *bd_info)
 	kfree(vblk);
 	kfree(mic_virtblk);
 }
-#endif

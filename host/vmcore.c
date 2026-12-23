@@ -50,15 +50,12 @@
 #include <linux/elfcore.h>
 #include <linux/slab.h>
 #include <linux/highmem.h>
-#include <linux/bootmem.h>
 #include <linux/init.h>
 #include <linux/crash_dump.h>
 #include <linux/list.h>
 #include <asm/uaccess.h>
 #include <asm/io.h>
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3,10,0))
 #include <linux/kcore.h>
-#endif
 #include "mic_common.h"
 
 extern struct proc_dir_entry *vmcore_dir;
@@ -160,8 +157,10 @@ ssize_t mic_copy_oldmem_page(mic_ctx_t *mic_ctx,
 	return csize;
 }
 
-/* Reads a page from the oldmem device from given offset. */
-static ssize_t read_from_oldmem(mic_ctx_t *mic_ctx,
+/* Reads a page from the oldmem device from given offset. The mic_ prefix is
+ * required because include/linux/crash_dump.h now declares its own
+ * read_from_oldmem(), which takes a struct iov_iter. */
+static ssize_t mic_read_from_oldmem(mic_ctx_t *mic_ctx,
 				char *buf, size_t count,
 				u64 *ppos, int userbuf)
 {
@@ -197,9 +196,9 @@ static ssize_t read_from_oldmem(mic_ctx_t *mic_ctx,
 
 /* Maps vmcore file offset to respective physical address in memroy. */
 static u64 map_offset_to_paddr(loff_t offset, struct list_head *vc_list,
-					struct vmcore **m_ptr)
+					struct vmcore_range **m_ptr)
 {
-	struct vmcore *m;
+	struct vmcore_range *m;
 	u64 paddr;
 
 	list_for_each_entry(m, vc_list, list) {
@@ -225,14 +224,9 @@ static ssize_t read_vmcore(struct file *file, char __user *buffer,
 	ssize_t acc = 0, tmp;
 	size_t tsz;
 	u64 start, nr_bytes;
-	struct vmcore *curr_m = NULL;
+	struct vmcore_range *curr_m = NULL;
 	struct inode *inode = file->f_path.dentry->d_inode;
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3,10,0))
-	mic_ctx_t *mic_ctx = PDE_DATA(inode);
-#else
-	struct proc_dir_entry *entry = PDE(inode);
-	mic_ctx_t *mic_ctx = entry->data;
-#endif
+	mic_ctx_t *mic_ctx = pde_data(inode);
 
 	if (buflen == 0 || *fpos >= mic_ctx->vmcore_size)
 		return 0;
@@ -270,7 +264,7 @@ static ssize_t read_vmcore(struct file *file, char __user *buffer,
 		tsz = nr_bytes;
 
 	while (buflen) {
-		tmp = read_from_oldmem(mic_ctx,buffer, tsz, &start, 1);
+		tmp = mic_read_from_oldmem(mic_ctx,buffer, tsz, &start, 1);
 		if (tmp < 0)
 			return tmp;
 		buflen -= tsz;
@@ -281,7 +275,7 @@ static ssize_t read_vmcore(struct file *file, char __user *buffer,
 			if (curr_m->list.next == &mic_ctx->vmcore_list)
 				return acc;	/*EOF*/
 			curr_m = list_entry(curr_m->list.next,
-						struct vmcore, list);
+						struct vmcore_range, list);
 			start = curr_m->paddr;
 		}
 		if ((tsz = (PAGE_SIZE - (start & ~PAGE_MASK))) > buflen)
@@ -294,13 +288,19 @@ static ssize_t read_vmcore(struct file *file, char __user *buffer,
 	return acc;
 }
 
-static const struct file_operations proc_vmcore_operations = {
-	.read		= read_vmcore,
+/* /proc files need struct proc_ops, not struct file_operations (proc_fs.h);
+ * .proc_lseek mirrors the kernel's own fs/proc/vmcore.c, which also uses
+ * default_llseek here. */
+static const struct proc_ops proc_vmcore_operations = {
+	.proc_lseek	= default_llseek,
+	.proc_read	= read_vmcore,
 };
 
-static struct vmcore* get_new_element(void)
+/* The kernel's struct vmcore is now struct vmcore_range in crash_dump.h; the
+ * driver's own list holds the same (paddr, size, offset) elements. */
+static struct vmcore_range* get_new_element(void)
 {
-	return kzalloc(sizeof(struct vmcore), GFP_KERNEL);
+	return kzalloc(sizeof(struct vmcore_range), GFP_KERNEL);
 }
 
 static u64 get_vmcore_size_elf64(char *elfptr)
@@ -354,7 +354,7 @@ static int merge_note_headers_elf64(mic_ctx_t *mic_ctx,
 	for (i = 0; i < ehdr_ptr->e_phnum; i++, phdr_ptr++) {
 		int j;
 		void *notes_section;
-		struct vmcore *new;
+		struct vmcore_range *new;
 		u64 offset, max_sz, sz, real_sz = 0;
 		if (phdr_ptr->p_type != PT_NOTE)
 			continue;
@@ -364,7 +364,7 @@ static int merge_note_headers_elf64(mic_ctx_t *mic_ctx,
 		notes_section = kmalloc(max_sz, GFP_KERNEL);
 		if (!notes_section)
 			return -ENOMEM;
-		rc = read_from_oldmem(mic_ctx, notes_section, max_sz, &offset, 0);
+		rc = mic_read_from_oldmem(mic_ctx, notes_section, max_sz, &offset, 0);
 		if (rc < 0) {
 			kfree(notes_section);
 			return rc;
@@ -436,7 +436,7 @@ static int merge_note_headers_elf32(mic_ctx_t *mic_ctx,
 	for (i = 0; i < ehdr_ptr->e_phnum; i++, phdr_ptr++) {
 		int j;
 		void *notes_section;
-		struct vmcore *new;
+		struct vmcore_range *new;
 		u64 offset, max_sz, sz, real_sz = 0;
 		if (phdr_ptr->p_type != PT_NOTE)
 			continue;
@@ -446,7 +446,7 @@ static int merge_note_headers_elf32(mic_ctx_t *mic_ctx,
 		notes_section = kmalloc(max_sz, GFP_KERNEL);
 		if (!notes_section)
 			return -ENOMEM;
-		rc = read_from_oldmem(mic_ctx, notes_section, max_sz, &offset, 0);
+		rc = mic_read_from_oldmem(mic_ctx, notes_section, max_sz, &offset, 0);
 		if (rc < 0) {
 			kfree(notes_section);
 			return rc;
@@ -511,7 +511,7 @@ static int process_ptload_program_headers_elf64(char *elfptr,
 	Elf64_Ehdr *ehdr_ptr;
 	Elf64_Phdr *phdr_ptr;
 	loff_t vmcore_off;
-	struct vmcore *new;
+	struct vmcore_range *new;
 
 	ehdr_ptr = (Elf64_Ehdr *)elfptr;
 	phdr_ptr = (Elf64_Phdr*)(elfptr + sizeof(Elf64_Ehdr)); /* PT_NOTE hdr */
@@ -548,7 +548,7 @@ static int process_ptload_program_headers_elf32(char *elfptr,
 	Elf32_Ehdr *ehdr_ptr;
 	Elf32_Phdr *phdr_ptr;
 	loff_t vmcore_off;
-	struct vmcore *new;
+	struct vmcore_range *new;
 
 	ehdr_ptr = (Elf32_Ehdr *)elfptr;
 	phdr_ptr = (Elf32_Phdr*)(elfptr + sizeof(Elf32_Ehdr)); /* PT_NOTE hdr */
@@ -583,7 +583,7 @@ static void set_vmcore_list_offsets_elf64(char *elfptr,
 {
 	loff_t vmcore_off;
 	Elf64_Ehdr *ehdr_ptr;
-	struct vmcore *m;
+	struct vmcore_range *m;
 
 	ehdr_ptr = (Elf64_Ehdr *)elfptr;
 
@@ -603,7 +603,7 @@ static void set_vmcore_list_offsets_elf32(char *elfptr,
 {
 	loff_t vmcore_off;
 	Elf32_Ehdr *ehdr_ptr;
-	struct vmcore *m;
+	struct vmcore_range *m;
 
 	ehdr_ptr = (Elf32_Ehdr *)elfptr;
 
@@ -626,7 +626,7 @@ static int parse_crash_elf64_headers(mic_ctx_t *mic_ctx)
 	addr = elfcorehdr_addr;
 
 	/* Read Elf header */
-	rc = read_from_oldmem(mic_ctx, (char*)&ehdr, sizeof(Elf64_Ehdr), &addr, 0);
+	rc = mic_read_from_oldmem(mic_ctx, (char*)&ehdr, sizeof(Elf64_Ehdr), &addr, 0);
 	if (rc < 0)
 		return rc;
 
@@ -634,11 +634,7 @@ static int parse_crash_elf64_headers(mic_ctx_t *mic_ctx)
 	if (memcmp(ehdr.e_ident, ELFMAG, SELFMAG) != 0 ||
 		(ehdr.e_type != ET_CORE) ||
 #ifdef CONFIG_CRASH_DUMP
-#if (LINUX_VERSION_CODE > KERNEL_VERSION(2,6,36))
 		!vmcore_elf64_check_arch(&ehdr) ||
-#else
-		!vmcore_elf_check_arch(&ehdr) ||
-#endif
 #else
 		!elf_check_arch(&ehdr) ||
 #endif
@@ -660,7 +656,7 @@ static int parse_crash_elf64_headers(mic_ctx_t *mic_ctx)
 	if (!mic_ctx->elfcorebuf)
 		return -ENOMEM;
 	addr = elfcorehdr_addr;
-	rc = read_from_oldmem(mic_ctx, mic_ctx->elfcorebuf, mic_ctx->elfcorebuf_sz, &addr, 0);
+	rc = mic_read_from_oldmem(mic_ctx, mic_ctx->elfcorebuf, mic_ctx->elfcorebuf_sz, &addr, 0);
 	if (rc < 0) {
 		kfree(mic_ctx->elfcorebuf);
 		mic_ctx->elfcorebuf = NULL;
@@ -694,7 +690,7 @@ static int parse_crash_elf32_headers(mic_ctx_t *mic_ctx)
 	addr = elfcorehdr_addr;
 
 	/* Read Elf header */
-	rc = read_from_oldmem(mic_ctx, (char*)&ehdr, sizeof(Elf32_Ehdr), &addr, 0);
+	rc = mic_read_from_oldmem(mic_ctx, (char*)&ehdr, sizeof(Elf32_Ehdr), &addr, 0);
 	if (rc < 0)
 		return rc;
 
@@ -720,7 +716,7 @@ static int parse_crash_elf32_headers(mic_ctx_t *mic_ctx)
 	if (!mic_ctx->elfcorebuf)
 		return -ENOMEM;
 	addr = elfcorehdr_addr;
-	rc = read_from_oldmem(mic_ctx, mic_ctx->elfcorebuf, mic_ctx->elfcorebuf_sz, &addr, 0);
+	rc = mic_read_from_oldmem(mic_ctx, mic_ctx->elfcorebuf, mic_ctx->elfcorebuf_sz, &addr, 0);
 	if (rc < 0) {
 		kfree(mic_ctx->elfcorebuf);
 		mic_ctx->elfcorebuf = NULL;
@@ -752,7 +748,7 @@ static int parse_crash_elf_headers(mic_ctx_t *mic_ctx)
 	int rc=0;
 
 	addr = elfcorehdr_addr;
-	rc = read_from_oldmem(mic_ctx, e_ident, EI_NIDENT, &addr, 0);
+	rc = mic_read_from_oldmem(mic_ctx, e_ident, EI_NIDENT, &addr, 0);
 	if (rc < 0)
 		return rc;
 	if (memcmp(e_ident, ELFMAG, SELFMAG) != 0) {
@@ -812,10 +808,5 @@ int vmcore_create(mic_ctx_t *mic_ctx)
 			return rc;
 		}
 	}
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3,10,0))
-#else
-	if (mic_ctx->vmcore_dir)
-		mic_ctx->vmcore_dir->size = mic_ctx->vmcore_size;
-#endif
 	return 0;
 }

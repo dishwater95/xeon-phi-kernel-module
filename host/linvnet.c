@@ -76,16 +76,10 @@ micveth_set_address(struct net_device *dev, void *p)
 	if (!is_valid_ether_addr(sa->sa_data))
 		return -EADDRNOTAVAIL;
 
-	memcpy(dev->dev_addr, sa->sa_data, ETH_ALEN);
+	/* dev_addr is const u8 *; eth_hw_addr_set() performs the assignment. */
+	eth_hw_addr_set(dev, sa->sa_data);
 	return 0;
 }
-
-#if LINUX_VERSION_CODE < KERNEL_VERSION(3,2,0)
-static void
-micveth_multicast_list(struct net_device *dev)
-{
-}
-#endif
 
 static int
 micveth_deliver(struct sk_buff *skb, struct net_device *dev, micveth_info_t *veth_info)
@@ -136,7 +130,7 @@ micveth_deliver(struct sk_buff *skb, struct net_device *dev, micveth_info_t *vet
 	return 0;
 }
 
-static int
+static netdev_tx_t
 micveth_xmit(struct sk_buff *skb, struct net_device *dev)
 {
 	micveth_info_t *veth_info;
@@ -193,34 +187,22 @@ micveth_stop_dev(struct net_device *dev)
 	return 0;
 }
 
-#if LINUX_VERSION_CODE > KERNEL_VERSION(2,6,28)
 static const struct net_device_ops veth_netdev_ops = {
 	.ndo_open		= micveth_start_dev,
 	.ndo_stop		= micveth_stop_dev,
 	.ndo_start_xmit		= micveth_xmit,
 	.ndo_validate_addr	= eth_validate_addr,
-#if LINUX_VERSION_CODE < KERNEL_VERSION(3,2,0)
-	.ndo_set_multicast_list = micveth_multicast_list,
-#endif
 	.ndo_set_mac_address	= micveth_set_address,
 	.ndo_change_mtu		= micveth_change_mtu,
 };
-#endif
 
 static void
 micveth_setup(struct net_device *dev)
 {
-#if LINUX_VERSION_CODE <= KERNEL_VERSION(2,6,28)
-	dev->hard_start_xmit = micveth_xmit;
-	dev->set_multicast_list = micveth_multicast_list;
-	dev->set_mac_address = micveth_set_address;
-#endif
 	ether_setup(dev);
 
 	/* Initialize the device structure. */
-#if LINUX_VERSION_CODE > KERNEL_VERSION(2,6,28)
 	dev->netdev_ops = &veth_netdev_ops;
-#endif
 	dev->priv_destructor = free_netdev;
 	dev->needs_free_netdev = false;
 
@@ -228,7 +210,7 @@ micveth_setup(struct net_device *dev)
 	dev->mtu = (MICVETH_MAX_PACKET_SIZE);
 	dev->tx_queue_len = 0;
 	dev->flags &= ~IFF_MULTICAST;
-	random_ether_addr(dev->dev_addr);
+	eth_hw_addr_random(dev);
 }
 
 static int
@@ -321,11 +303,8 @@ micveth_probe_int(micveth_info_t *veth_info, mic_ctx_t *mic_ctx)
 		desc->rd_length = packet[idx].pd_length;
 		desc->rd_valid = 1;
 	}
-#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 17, 0)
-	if ((dev_veth = alloc_netdev(sizeof(micveth_info_t), "mic%d", micveth_setup)) == NULL) {
-#else
-	if ((dev_veth = alloc_netdev(sizeof(micveth_info_t), "mic%d", NET_NAME_UNKNOWN, micveth_setup)) == NULL) {
-#endif
+	if ((dev_veth = alloc_netdev(sizeof(micveth_info_t), "mic%d",
+				     NET_NAME_UNKNOWN, micveth_setup)) == NULL) {
 		return -ENOMEM;
 	}
 

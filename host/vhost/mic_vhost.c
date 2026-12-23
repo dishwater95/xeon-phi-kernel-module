@@ -17,8 +17,6 @@
  */
 
 #include <linux/version.h>
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,34)) || \
-        defined(RHEL_RELEASE_CODE)
 
 #include <linux/eventfd.h>
 #ifdef RHEL_RELEASE_CODE
@@ -414,7 +412,7 @@ static unsigned next_desc(struct vring_desc *desc)
 	/* Make sure compiler knows to grab that: we don't want it changing! */
 	/* We will use the result as an index in an array, so most
 	 * architectures only need a compiler barrier here. */
-	read_barrier_depends();
+	smp_rmb();
 
 	return next;
 }
@@ -694,4 +692,3 @@ void vhost_disable_notify(struct vhost_dev *dev, struct vhost_virtqueue *vq)
 			       &vq->used->flags, r);
 	}
 }
-#endif

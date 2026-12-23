@@ -42,6 +42,13 @@
 #include "mic/mic_pm.h"
 #include "mic/micveth.h"
 
+/*
+ * kbuild 6.9+ warns when a module has no MODULE_DESCRIPTION(), and the
+ * Makefile in this directory used to strip MODULE_DESCRIPTION() from sources
+ * because the module alias/description handling was different there; keeping
+ * one description in the module's main file satisfies the newer modpost.
+ */
+MODULE_DESCRIPTION("Intel Xeon Phi x100 (Knights Corner) host driver, MPSS 3.8.6 SCIF stack");
 MODULE_LICENSE("GPL");
 MODULE_INFO(build_number, BUILD_NUMBER);
 MODULE_INFO(build_bywhom, BUILD_BYWHOM);
@@ -271,17 +278,17 @@ mic_probe(struct pci_dev *pdev, const struct pci_device_id *ent)
 
 	pci_set_master(pdev);
 	err = pci_reenable_device(pdev);
-	err = pci_set_dma_mask(pdev, DMA_BIT_MASK(64));
+	err = dma_set_mask(&pdev->dev, DMA_BIT_MASK(64));
 	if (err) {
 		printk("mic %d: ERROR DMA not available\n", brdnum);
 		goto probe_freebd;
 	}
-	err = pci_set_consistent_dma_mask(pdev, DMA_BIT_MASK(64));
+	err = dma_set_coherent_mask(&pdev->dev, DMA_BIT_MASK(64));
 	if (err) {
-		printk("mic %d: ERROR pci_set_consistent_dma_mask(64) %d\n", brdnum, err);
-		err = pci_set_consistent_dma_mask(pdev, DMA_BIT_MASK(32));
+		printk("mic %d: ERROR dma_set_coherent_mask(64) %d\n", brdnum, err);
+		err = dma_set_coherent_mask(&pdev->dev, DMA_BIT_MASK(32));
 		if (err) {
-			printk("mic %d: ERROR pci_set_consistent_dma_mask(32) %d\n", brdnum, err);
+			printk("mic %d: ERROR dma_set_coherent_mask(32) %d\n", brdnum, err);
 			goto probe_freebd;
 		}
 	}
@@ -526,8 +533,14 @@ static struct pci_device_id mic_pci_tbl[] = {
 #else
 #define MODE_T mode_t
 #endif
+/*
+ * `include/linux/device/class.h` declares `struct class`'s `devnode` callback
+ * as `char *(*devnode)(const struct device *dev, umode_t *mode)`, so the
+ * device argument is const now. `dev_name()` also takes a const device, so
+ * nothing in the body changes.
+ */
 static char *
-mic_devnode(struct device *dev, MODE_T *mode)
+mic_devnode(const struct device *dev, MODE_T *mode)
 {
 	return kasprintf(GFP_KERNEL, "mic/%s", dev_name(dev));
 }
@@ -571,7 +584,7 @@ mic_init(void)
 		goto init_free_region;
 	}
 
-	mic_lindata.dd_class = class_create(THIS_MODULE, "mic");
+	mic_lindata.dd_class = class_create("mic");
 	if (IS_ERR(mic_lindata.dd_class)) {
 		printk("MICDLDR: Error createing mic class\n");
 		cdev_del(&mic_lindata.dd_cdev);
@@ -733,13 +746,18 @@ mic_get_file_size(const char* fn, uint32_t* file_len)
 	struct file *filp;
 	loff_t filp_size;
 	uint32_t status = 0;
-	mm_segment_t fs = get_fs();
 
-	set_fs(get_ds());
-
+	/*
+	 * This function used to bracket the inode lookup with
+	 * set_fs(KERNEL_DS), because `host/linux.c` also used
+	 * `vfs_read()` for kernel buffers on kernels that still had
+	 * `mm_segment_t`. `mm_segment_t`/`set_fs()` were removed in Linux 6.2
+	 * (`arch/x86/include/asm/uaccess.h` has no `set_fs()` any more) and
+	 * `i_size_read()` never needed them, so the segment juggling is gone.
+	 */
 	if (!fn || IS_ERR(filp = filp_open(fn, 0, 0))) {
 		status = EINVAL;
-		goto cleanup_fs;
+		goto cleanup;
 	}
 
 	filp_size = GET_FILE_SIZE_FROM_INODE(filp);
@@ -751,8 +769,7 @@ mic_get_file_size(const char* fn, uint32_t* file_len)
 	*file_len = filp_size;
 cleanup_filp:
 	filp_close(filp, current->files);
-cleanup_fs:
-	set_fs(fs);
+cleanup:
 	return status;
 }
 
@@ -765,12 +782,17 @@ mic_load_file(const char* fn, uint8_t* buffer, uint32_t max_size)
 	struct file *filp;
 	loff_t filp_size, pos = 0;
 
-	mm_segment_t fs = get_fs();
-	set_fs(get_ds());
-
+	/*
+	 * `set_fs(get_ds())` + `vfs_read()` was the pre-6.2 way to read a file
+	 * into a kernel buffer. `vfs_read()` now takes `char __user *`
+	 * (`include/linux/fs.h`), so use `kernel_read()` (`include/linux/fs.h`,
+	 * `extern ssize_t kernel_read(struct file *, void *, size_t, loff_t *);`),
+	 * which is the modern equivalent and works with the `buffer` the caller
+	 * passes in, i.e. the card aperture mapping in `host/uos_download.c`.
+	 */
 	if (!fn || IS_ERR(filp = filp_open(fn, 0, 0))) {
 		status = EINVAL;
-		goto cleanup_fs;
+		goto cleanup;
 	}
 
 	filp_size = GET_FILE_SIZE_FROM_INODE(filp);
@@ -778,7 +800,7 @@ mic_load_file(const char* fn, uint8_t* buffer, uint32_t max_size)
 		goto cleanup_filp;
 	}
 
-	c = vfs_read(filp, buffer, filp_size, &pos);
+	c = kernel_read(filp, buffer, filp_size, &pos);
 	if(c != (long)filp_size) {
 		status = -1; //FIXME
 		goto cleanup_filp;
@@ -786,8 +808,7 @@ mic_load_file(const char* fn, uint8_t* buffer, uint32_t max_size)
 
 cleanup_filp:
 	filp_close(filp, current->files);
-cleanup_fs:
-	set_fs(fs);
+cleanup:
 
 	return status;
 }

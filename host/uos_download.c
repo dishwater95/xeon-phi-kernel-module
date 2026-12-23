@@ -121,23 +121,32 @@ calc_deltaf(mic_ctx_t *mic_ctx)
 	 */
 	/* Need to implement the monotonic/irqsave logic for windows */
 	unsigned long flags;
-	struct timespec ts1, ts2;
+	/*
+	 * Linux 7.3 has no kernel-space struct timespec: struct timespec64
+	 * (`include/linux/time64.h`) is the replacement.
+	 */
+	struct timespec64 ts1, ts2;
 	int64_t mono_ns;
 	int i = 0;
 	do {
 		local_irq_save(flags);
 		cnt1 = etc_read(mic_ctx->mmio.va);
-		getrawmonotonic(&ts1);
+		/* getrawmonotonic() -> ktime_get_raw_ts64() (`include/linux/timekeeping.h`:42) */
+		ktime_get_raw_ts64(&ts1);
 		local_irq_restore(flags);
 		mdelay(TIME_DELAY_IN_SEC * 1000);
 		local_irq_save(flags);
 		cnt2 = etc_read(mic_ctx->mmio.va);
-		getrawmonotonic(&ts2);
+		/* likewise: getrawmonotonic() -> ktime_get_raw_ts64() */
+		ktime_get_raw_ts64(&ts2);
 		local_irq_restore(flags);
 		etc_cnt2 = cnt2 - cnt1;
-		ts2 = timespec_sub(ts2, ts1);
-		mono_ns = timespec_to_ns(&ts2);
-		/* Recalculate etc_cnt2 based on getrawmonotonic */
+		/* timespec_sub()/timespec_to_ns() -> the timespec64 versions
+		 * (`include/linux/time64.h`:85 and :135)
+		 */
+		ts2 = timespec64_sub(ts2, ts1);
+		mono_ns = timespec64_to_ns(&ts2);
+		/* Recalculate etc_cnt2 based on ktime_get_raw_ts64 */
 		etc_cnt2 = (etc_cnt2 * TIME_DELAY_IN_SEC * 1000 * 1000 * 1000) / mono_ns;
 		deltaf = ( ETC_CLK_FREQ * (etc_cnt2 - etc_cnt1)) / etc_cnt1;
 		deltaf_in_ppm = (1000 * 1000 * (etc_cnt2 - etc_cnt1)) / etc_cnt1;
@@ -576,9 +585,7 @@ load_command_line(mic_ctx_t *mic_ctx, uint64_t uos_cmd_offset)
 	void *cmd_line_va = mic_ctx->aper.va + uos_cmd_offset;
 	uint32_t cmdlen = 0;
 	char *buf = NULL;
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,34)) || defined(RHEL_RELEASE_CODE)
 	struct board_info *bi = mic_ctx->bd_info;
-#endif
 
 #ifdef USE_VCONSOLE
 	micvcons_t *vcons = &mic_ctx->bi_vcons;
@@ -616,10 +623,8 @@ load_command_line(mic_ctx_t *mic_ctx, uint64_t uos_cmd_offset)
 		" vcons_hdr_addr=0x%llx", vc_hdr_dma_addr);
 #endif
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,34)) || defined(RHEL_RELEASE_CODE)
 	cmdlen += snprintf(buf + cmdlen, MIC_CMDLINE_BUFSIZE - cmdlen, " virtio_addr=0x%llx",
 				mic_ctx_map_single(mic_ctx, bi->bi_virtio, sizeof(struct vb_shared)));
-#endif
 
 	if (mic_ctx->boot_mem)
 		cmdlen += snprintf(buf + cmdlen, MIC_CMDLINE_BUFSIZE - cmdlen,
@@ -814,7 +819,7 @@ exit:
 void
 reset_timer(struct timer_list *arg)
 {
-	mic_ctx_t *mic_ctx = from_timer(mic_ctx, arg, boot_timer);
+	mic_ctx_t *mic_ctx = timer_container_of(mic_ctx, arg, boot_timer);
 	uint32_t scratch2 = 0;
 	uint32_t postcode = mic_getpostcode(mic_ctx);
 
@@ -865,16 +870,25 @@ reset_timer(struct timer_list *arg)
 		return;
 	}
 
-	mic_ctx->boot_timer.expires = jiffies + HZ;
+	/*
+	 * Linux 7.3 timer API: timer_setup() only initialises the timer and its
+	 * callback ("prepare a timer for first use", `include/linux/timer.h`:111
+	 * and :120); enqueuing is done by mod_timer()/add_timer()
+	 * (`include/linux/timer.h`:151 and :161). The MPSS 3.8.6 original armed
+	 * this timer with timer.function/timer.data + expires + add_timer(), so
+	 * keep timer_setup() to set the callback and arm it with mod_timer().
+	 */
 	timer_setup(&mic_ctx->boot_timer, reset_timer, 0);
+	mod_timer(&mic_ctx->boot_timer, jiffies + HZ);
 }
 
 void
 adapter_wait_reset(mic_ctx_t *mic_ctx)
 {
-	mic_ctx->boot_timer.expires = jiffies + HZ;
 	mic_ctx->boot_start = jiffies;
+	/* see reset_timer(): timer_setup() sets the callback, mod_timer() arms */
 	timer_setup(&mic_ctx->boot_timer, reset_timer, 0);
+	mod_timer(&mic_ctx->boot_timer, jiffies + HZ);
 }
 
 void
@@ -886,7 +900,7 @@ adapter_reset(mic_ctx_t *mic_ctx, int wait_reset, int reattempt)
 	if ((mic_ctx->state == MIC_RESET || mic_ctx->state == MIC_READY) && (reattempt == 0)) {
 		if (wait_reset == 0) {
 			mic_setstate(mic_ctx, MIC_INVALID);
-			del_timer_sync(&mic_ctx->boot_timer);
+			timer_delete_sync(&mic_ctx->boot_timer);
 			mutex_unlock(&mic_ctx->state_lock);
 			return;
 		}
@@ -898,7 +912,7 @@ adapter_reset(mic_ctx_t *mic_ctx, int wait_reset, int reattempt)
 
 	mutex_unlock(&mic_ctx->state_lock);
 
-	del_timer_sync(&mic_ctx->boot_timer);
+	timer_delete_sync(&mic_ctx->boot_timer);
 
 	//Write 0 to uos download status otherwise we might continue booting
 	//before reset has completed...
@@ -959,10 +973,7 @@ adapter_stop_device(mic_ctx_t *mic_ctx, int wait_reset, int reattempt)
 	;
 
 	micvcons_stop(mic_ctx);
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,34) || \
-	defined(RHEL_RELEASE_CODE)
 	mic_vhost_blk_stop(mic_ctx->bd_info);
-#endif
 	micveth_stop(mic_ctx);
 
 	micpm_stop(mic_ctx);
@@ -990,7 +1001,7 @@ destroy_reset_workqueue(mic_ctx_t *mic_ctx)
 	tempworkq = mic_ctx->resetworkq;
 	mic_ctx->resetworkq = NULL;
 	destroy_workqueue(tempworkq);
-	del_timer_sync(&mic_ctx->boot_timer);
+	timer_delete_sync(&mic_ctx->boot_timer);
 }
 
 int
@@ -1016,9 +1027,7 @@ adapter_remove(mic_ctx_t *mic_ctx)
 	mic_psmi_uninit(mic_ctx);
 	micpm_remove(mic_ctx);
 	micscif_remove(mic_ctx);
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,34)) || defined(RHEL_RELEASE_CODE)
 	mic_vhost_blk_remove(mic_ctx->bd_info);
-#endif
 	micveth_remove(mic_ctx);
 	mic_unreg_irqhandler(mic_ctx, 0x1, "MIC SHUTDOWN DoorBell 1");
 
@@ -1047,7 +1056,7 @@ adapter_remove(mic_ctx_t *mic_ctx)
 static void
 online_timer(struct timer_list *arg)
 {
-	mic_ctx_t *mic_ctx = from_timer(mic_ctx, arg, boot_timer);
+	mic_ctx_t *mic_ctx = timer_container_of(mic_ctx, arg, boot_timer);
 	uint64_t delay = (jiffies - mic_ctx->boot_start) / HZ;
 
 	if (mic_ctx->state == MIC_ONLINE)
@@ -1059,8 +1068,9 @@ online_timer(struct timer_list *arg)
 		return;
 	}
 
-	mic_ctx->boot_timer.expires = jiffies + HZ;
+	/* see reset_timer(): timer_setup() sets the callback, mod_timer() arms it */
 	timer_setup(&mic_ctx->boot_timer, online_timer, 0);
+	mod_timer(&mic_ctx->boot_timer, jiffies + HZ);
 
 	if (!(delay % 5))
 		printk("Waiting for MIC %d boot %lld\n", mic_ctx->bi_id, delay);
@@ -1069,7 +1079,7 @@ online_timer(struct timer_list *arg)
 static void
 boot_timer(struct timer_list *arg)
 {
-	mic_ctx_t *mic_ctx = from_timer(mic_ctx, arg, boot_timer);
+	mic_ctx_t *mic_ctx = timer_container_of(mic_ctx, arg, boot_timer);
 	struct micvnet_info *vnet_info = (struct micvnet_info *) mic_ctx->bi_vethinfo;
 	uint64_t delay = (jiffies - mic_ctx->boot_start) / HZ;
 	bool timer_restart = false;
@@ -1094,13 +1104,15 @@ boot_timer(struct timer_list *arg)
 		timer_restart = (mic_ctx->state != MIC_ONLINE)? true: false;
 
 	if (timer_restart) {
-		mic_ctx->boot_timer.expires = jiffies + HZ;
+		/* see reset_timer(): timer_setup() sets the callback, mod_timer() arms it */
 		timer_setup(&mic_ctx->boot_timer, boot_timer, 0);
+		mod_timer(&mic_ctx->boot_timer, jiffies + HZ);
 		return;
 	}
 
-	mic_ctx->boot_timer.expires = jiffies + HZ;
+	/* switch the timer callback to online_timer and re-arm it */
 	timer_setup(&mic_ctx->boot_timer, online_timer, 0);
+	mod_timer(&mic_ctx->boot_timer, jiffies + HZ);
 
 	printk("MIC %d Network link is up\n", mic_ctx->bi_id);
 	schedule_work(&mic_ctx->boot_ws);
@@ -1153,9 +1165,10 @@ ioremap_work(struct work_struct *work)
 int
 adapter_post_boot_device(mic_ctx_t *mic_ctx)
 {
-	mic_ctx->boot_timer.expires = jiffies + HZ;
 	mic_ctx->boot_start = jiffies;
+	/* see reset_timer(): timer_setup() sets the callback, mod_timer() arms it */
 	timer_setup(&mic_ctx->boot_timer, boot_timer, 0);
+	mod_timer(&mic_ctx->boot_timer, jiffies + HZ);
 	return 0;
 }
 
@@ -1171,7 +1184,6 @@ mic_shutdown_host_doorbell_intr_handler(mic_ctx_t *mic_ctx, int doorbell)
 	return 0;
 }
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3,10,0))
 static int
 ramoops_proc_show(struct seq_file *m, void *data)
 {
@@ -1227,74 +1239,20 @@ ramoops_proc_open(struct inode *inode, struct file *file)
 	return single_open(file, ramoops_proc_show, NULL);
 }
 
-struct file_operations ramoops_proc_fops = {
-	.open		= ramoops_proc_open,
-	.read		= seq_read,
-	.llseek		= seq_lseek,
-        .release 	= single_release,
+/*
+ * Linux 7.3: /proc files take `const struct proc_ops`
+ * (`include/linux/proc_fs.h`:35) - proc_create_data() wants one at
+ * `include/linux/proc_fs.h`:113 - not `struct file_operations`. proc_ops has
+ * no .owner, and the members carry the .proc_ prefix; the callbacks
+ * themselves (single_open()/seq_read()/seq_lseek()/single_release(),
+ * `include/linux/seq_file.h`:176, :109, :111, :178) are unchanged.
+ */
+static const struct proc_ops ramoops_proc_fops = {
+	.proc_open	= ramoops_proc_open,
+	.proc_read	= seq_read,
+	.proc_lseek	= seq_lseek,
+	.proc_release	= single_release,
 };
-
-#else // LINUX VERSION
-static int
-ramoops_read(char *buf, char **start, off_t offset, int len, int *eof, void *data)
-{
-	uint64_t id = ((uint64_t)data) & 0xffffffff;
-	uint64_t entry = ((uint64_t)data) >> 32;
-	struct list_head *pos, *tmpq;
-	bd_info_t *bd = NULL;
-	mic_ctx_t *mic_ctx = NULL;
-	char *record;
-	char *end;
-	int size = 0;
-	int l = 0;
-	int left_to_read;
-	char *output;
-	unsigned long flags;
-
-	list_for_each_safe(pos, tmpq, &mic_data.dd_bdlist) {
-		bd = list_entry(pos, bd_info_t, bi_list);
-		mic_ctx = &bd->bi_ctx;
-		if (mic_ctx->bi_id == id)
-			break;
-	}
-
-	if (mic_ctx == NULL)
-		return 0;
-
-	spin_lock_irqsave(&mic_ctx->ramoops_lock, flags);
-
-	record = mic_ctx->ramoops_va[entry];
-	if (record == NULL) {
-		spin_unlock_irqrestore(&mic_ctx->ramoops_lock, flags);
-		*eof = 1;
-		return 0;
-	}
-
-	size = mic_ctx->ramoops_size;
-	end = record + size;
-
-	if ((output = kzalloc(size, GFP_ATOMIC)) == NULL) {
-		spin_unlock_irqrestore(&mic_ctx->ramoops_lock, flags);
-		return -ENOMEM;
-	}
-
-	l += scnprintf(output, size, "%s", record);
-
-	spin_unlock_irqrestore(&mic_ctx->ramoops_lock, flags);
-
-	left_to_read = l - offset;
-	if (left_to_read < 0)
-		left_to_read = 0;
-	if (left_to_read == 0)
-		*eof = 1;
-
-	left_to_read = min(len, left_to_read);
-	memcpy(buf, output + offset, left_to_read);
-	kfree(output);
-	*start = buf;
-	return left_to_read;
-}
-#endif // LINUX VERSION
 
 int
 set_ramoops_pa(mic_ctx_t *mic_ctx)
@@ -1325,7 +1283,6 @@ ramoops_probe(mic_ctx_t *mic_ctx)
 		if (set_ramoops_pa(mic_ctx))
 			return;
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3,10,0))
 		snprintf(name, 64, "mic%d", mic_ctx->bi_id);
 		proc_create_data(name, 0444, ramoops_dir, &ramoops_proc_fops,
 				 (void *)(long)mic_ctx->bi_id);
@@ -1333,17 +1290,6 @@ ramoops_probe(mic_ctx_t *mic_ctx)
 		snprintf(name, 64, "mic%d_prev", mic_ctx->bi_id);
 		proc_create_data(name, 0444, ramoops_dir, &ramoops_proc_fops,
 				 (void *)((long)mic_ctx->bi_id | (1L << 32)));
-#else // LINUX VERSION
-		snprintf(name, 64, "mic%d", mic_ctx->bi_id);
-		if (create_proc_read_entry(name, 0444, ramoops_dir, ramoops_read,
-					   (void *)(long)mic_ctx->bi_id) == NULL)
-			printk("Failed to intialize /proc/mic_ramoops/%s\n", name);
-
-		snprintf(name, 64, "mic%d_prev", mic_ctx->bi_id);
-		if (create_proc_read_entry(name, 0444, ramoops_dir, ramoops_read,
-					   (void *)((long)mic_ctx->bi_id | (1L << 32))) == NULL)
-			printk("Failed to intialize /proc/mic_ramoops/%s\n", name);
-#endif //LINUX VERSION
 	} else {
 		mic_ctx->ramoops_size = 0;
 	}
@@ -1405,10 +1351,8 @@ adapter_probe(mic_ctx_t *mic_ctx)
 	if (micveth_probe(mic_ctx))
 		printk(KERN_ERR "%s: micveth_probe failed\n", __FUNCTION__);
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,34)) || defined(RHEL_RELEASE_CODE)
 	if (mic_vhost_blk_probe(mic_ctx->bd_info))
 		printk(KERN_ERR "%s: mic_vhost_blk_probe failed\n", __FUNCTION__);
-#endif
 	micscif_probe(mic_ctx);
 	if(micpm_probe(mic_ctx))
 		printk(KERN_ERR "%s: micpm_probe failed\n", __FUNCTION__);
@@ -1495,7 +1439,7 @@ adapter_init_device(mic_ctx_t *mic_ctx)
 	device_id = mic_ctx->bi_pdev->device;
 	mic_ctx->bi_family = get_product_family(device_id);
 
-	if ((mic_ctx->mmio.va = ioremap_nocache(mic_ctx->mmio.pa, 
+	if ((mic_ctx->mmio.va = ioremap(mic_ctx->mmio.pa, 
 						mic_ctx->mmio.len)) == NULL) {
 		printk("mic %d: failed to map mmio space\n", mic_ctx->bi_id);
 		err = -ENOMEM;
@@ -1776,11 +1720,10 @@ static void adapter_dpc(unsigned long dpc)
 
 void ramoops_init(void)
 {
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3,10,0))
+	/* create_proc_entry() is gone; proc_mkdir(name, parent) is the
+	 * Linux 7.3 equivalent (`include/linux/proc_fs.h`:91)
+	 */
 	ramoops_dir = proc_mkdir("mic_ramoops", NULL);
-#else
-	ramoops_dir = create_proc_entry("mic_ramoops", S_IFDIR | S_IRUGO, NULL);
-#endif
 }
 
 void ramoops_exit(void)
@@ -1812,11 +1755,8 @@ void ramoops_remove(mic_ctx_t *mic_ctx)
 
 void vmcore_init(void)
 {
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3,10,0))
+	/* likewise: create_proc_entry() -> proc_mkdir() (`include/linux/proc_fs.h`:91) */
 	vmcore_dir = proc_mkdir("mic_vmcore", NULL);
-#else
-	vmcore_dir = create_proc_entry("mic_vmcore", S_IFDIR | S_IRUGO, NULL);
-#endif
 }
 
 void vmcore_exit(void)
@@ -1927,7 +1867,15 @@ void show_stepping_comm(mic_ctx_t *mic_ctx,char *buf)
 
 	string[2] = '\0';
 
-	strncpy(buf,string,STEPINGSTRSIZE);
+	/*
+	 * strncpy() is no longer declared in `include/linux/string.h`
+	 * (strscpy()/strscpy_pad() replaced it). No zero padding is needed
+	 * here: the destination is the caller's char[3] buffer
+	 * (host/linsysfs.c show_stepping()) that is printed with "%s", and
+	 * strscpy(buf, string, STEPINGSTRSIZE) writes exactly the same three
+	 * bytes ("XY\0") that strncpy() did.
+	 */
+	strscpy(buf,string,STEPINGSTRSIZE);
 }
 
 

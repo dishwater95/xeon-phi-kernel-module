@@ -61,7 +61,13 @@ void acptboot_getconn(struct work_struct *work)
 	mic_ctx_t *node_ctx;
 	struct scif_portID data;
 	scif_epd_t conn_epd;
-	struct timespec tod;
+	/*
+	 * Linux 7.3 has no kernel-space struct timespec any more; the 64-bit
+	 * one is struct timespec64 (`include/linux/time64.h`). On x86-64 it has
+	 * the same 16 byte layout as the old kernel-space struct timespec, so
+	 * the sizeof(tod) payload sent to the uOS below is unchanged.
+	 */
+	struct timespec64 tod;
 	int proto;
 	int version;
 	int err;
@@ -101,7 +107,8 @@ void acptboot_getconn(struct work_struct *work)
 		break;
 
 	case ACPT_REQUEST_TIME:
-		getnstimeofday(&tod);
+		/* getnstimeofday() -> ktime_get_real_ts64() (`include/linux/timekeeping.h`) */
+		ktime_get_real_ts64(&tod);
 		proto = ACPT_TIME_DATA;
 		scif_send(conn_epd, &proto, sizeof(proto), SCIF_SEND_BLOCK);
 		scif_send(conn_epd, &tod, sizeof(tod), SCIF_SEND_BLOCK);

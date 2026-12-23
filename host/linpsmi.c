@@ -77,9 +77,9 @@ ssize_t mic_psmi_read(struct file * filp, char __user *buf,
 	pg_no = *pos / MIC_PSMI_PAGE_SIZE;
 	pg_off = *pos % MIC_PSMI_PAGE_SIZE;
 	while (total_bytes < count) {
-		pci_dma_sync_single_for_cpu(mic_ctx->bi_pdev,
+		dma_sync_single_for_cpu(&mic_ctx->bi_pdev->dev,
 			psmi_ctx->dma_tbl[pg_no + 1].pa,
-				MIC_PSMI_PAGE_SIZE, PCI_DMA_BIDIRECTIONAL);
+				MIC_PSMI_PAGE_SIZE, DMA_BIDIRECTIONAL);
 		bytes = MIC_PSMI_PAGE_SIZE - pg_off;
 		if (total_bytes + bytes > count)
 			bytes = count - total_bytes;
@@ -117,15 +117,15 @@ struct attribute_group psmi_attr_group = {
 	.attrs = psmi_attributes
 };
 
-#if (defined(RHEL_RELEASE_CODE) && \
-	(LINUX_VERSION_CODE == KERNEL_VERSION(2,6,32))) || \
-		LINUX_VERSION_CODE > KERNEL_VERSION(2,6,34)
+/*
+ * `include/linux/sysfs.h` now declares the binary attribute read callback as
+ * `ssize_t (*read)(struct file *, struct kobject *, const struct bin_attribute
+ * *, char *, loff_t, size_t)`, so the `struct file *` argument is always
+ * present and `attr` is const. The #if that used to select between the two
+ * signatures has been dropped.
+ */
 static ssize_t mic_psmi_read_ptes(struct file *filp, struct kobject *kobj,
-	struct bin_attribute *attr, char *buf, loff_t pos, size_t size)
-#else
-static ssize_t mic_psmi_read_ptes(struct kobject *kobj,
-	struct bin_attribute *attr, char *buf, loff_t pos, size_t size)
-#endif
+	const struct bin_attribute *attr, char *buf, loff_t pos, size_t size)
 {
 	struct device *dev = container_of(kobj, struct device, kobj);
 	struct mic_psmi_ctx *psmi_ctx =

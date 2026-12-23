@@ -40,6 +40,8 @@
 #include "mic/mic_dma_api.h"
 #include <mic/micscif.h>
 #include <mic/micscif_smpt.h>
+#include <linux/mmap_lock.h>	/* mmap_read_lock()/mmap_read_unlock() */
+#include <linux/mm.h>		/* get_user_pages() */
 
 // constants defined for flash commands for setting PCI aperture
 #define RASMM_DEFAULT_OFFSET 0x4000000
@@ -88,10 +90,21 @@ mic_pin_user_pages (void *data, struct page **pages, uint32_t len, int32_t *nf_p
 	}
 
 	// pin the user pages; use semaphores on linux for doing the same
-	down_read(&current->mm->mmap_sem);
+	/*
+	 * Linux 7.3: get_user_pages() is get_user_pages(start, nr_pages,
+	 * gup_flags, pages); the trailing `struct vm_area_struct **vmas`
+	 * argument (the NULL below) is gone - `include/linux/mm.h`:3437.
+	 * FOLL_WRITE/FOLL_FORCE are the modern names of the old
+	 * (write, force) booleans - `include/linux/mm_types.h`:1889 and :1895.
+	 * get_user_pages() is the "caller holds the mmap_lock" variant
+	 * (`include/linux/mm.h`:3441 has get_user_pages_unlocked() for callers
+	 * that do not hold it), so the mmap_lock is still taken here, for read,
+	 * with the helpers from `include/linux/mmap_lock.h`:631 and :658.
+	 */
+	mmap_read_lock(current->mm);
 	*nf_pages = (int32_t)get_user_pages((uint64_t)data, nr_pages,
-		(FOLL_WRITE | FOLL_FORCE), pages, NULL);
-	up_read(&current->mm->mmap_sem);
+		(FOLL_WRITE | FOLL_FORCE), pages);
+	mmap_read_unlock(current->mm);
 
 	// compare if the no of final pages is equal to no of requested pages
 	if ((*nf_pages) < nr_pages) {
@@ -115,7 +128,13 @@ send_flash_cmd(mic_ctx_t *mic_ctx, MIC_FLASH_CMD_TYPE type, void *data, uint32_t
 	sbox_scratch2_reg_t scratch2reg = {0};
 	uint32_t ret = 0;
 	void *src;
-	struct timeval t;
+	/*
+	 * struct timeval is gone from kernel space in Linux 7.3: the only
+	 * definition left is the user-space one in `include/uapi/linux/time.h`:17,
+	 * which is hidden behind #ifndef __KERNEL__. Use struct timespec64
+	 * (`include/linux/time64.h`:13).
+	 */
+	struct timespec64 t;
 	struct flash_stat *statbuf = NULL;
 	uint64_t temp;
 	uint32_t i = 0;
@@ -309,7 +328,12 @@ send_flash_cmd(mic_ctx_t *mic_ctx, MIC_FLASH_CMD_TYPE type, void *data, uint32_t
 	case RAS_CMD_ECC_DISABLE:
 	case RAS_CMD_ECC_ENABLE:
 	case RAS_CMD_EXIT:
-		do_gettimeofday(&t);
+		/*
+		 * do_gettimeofday() is gone; ktime_get_real_ts64() is the
+		 * replacement (`include/linux/timekeeping.h`:44). Only tv_sec is
+		 * used below, so the change of the sub-second field is inert.
+		 */
+		ktime_get_real_ts64(&t);
 		SBOX_WRITE(t.tv_sec, mmio_va, SBOX_SCRATCH3);
 		scratch1reg.bits.command = type;
 		SBOX_WRITE(scratch1reg.value, mmio_va, SBOX_SCRATCH1);
@@ -501,7 +525,15 @@ sku_create_node(uint32_t fuserev_low,
 	temp->fuserev_high = fuserev_high;
 	temp->memsize = mem_size;
 	temp->memfreq = mem_freq;
-	strncpy(temp->sku_name, sku_name, SKU_NAME_LEN - 1);
+	/*
+	 * strncpy() is no longer part of the kernel API (`include/linux/string.h`
+	 * has strscpy/strscpy_pad instead). The full SKU_NAME_LEN is passed so
+	 * that a 19 character SKU name still fits completely, as it did with
+	 * strncpy(dst, src, SKU_NAME_LEN - 1) plus the explicit terminator.
+	 * Nothing here depends on the strncpy zero padding: sku_name is only
+	 * ever printed with "%s" (host/linsysfs.c:180) or read as a string.
+	 */
+	strscpy(temp->sku_name, sku_name, SKU_NAME_LEN);
 	temp->sku_name[SKU_NAME_LEN - 1] = '\0';
 	*newnode = temp;
 	return 0;
@@ -538,7 +570,7 @@ sku_find(mic_ctx_t *mic_ctx, uint32_t device_id)
 	device_id = device_id & 0xf;
 
 	if (device_id > MAX_DEV_IDS) {
-		strncpy(mic_ctx->sku_name, invalid, SKU_NAME_LEN - 1);
+		strscpy(mic_ctx->sku_name, invalid, SKU_NAME_LEN);
 		mic_ctx->sku_name[SKU_NAME_LEN - 1] = '\0';
 		return -EINVAL;
 	}
@@ -558,7 +590,7 @@ sku_find(mic_ctx_t *mic_ctx, uint32_t device_id)
 			ret = sku_create_node(match->fuserev_low, match->fuserev_high,
 					match->memsize, match->memfreq, match->sku_name, &newnode);
 			if (ret) {
-				strncpy(mic_ctx->sku_name, invalid, SKU_NAME_LEN - 1);
+				strscpy(mic_ctx->sku_name, invalid, SKU_NAME_LEN);
 				mic_ctx->sku_name[SKU_NAME_LEN - 1] = '\0';
 				goto cleanup;
 			}
@@ -567,7 +599,7 @@ sku_find(mic_ctx_t *mic_ctx, uint32_t device_id)
 	}
 	/* If only one node is present, the match has been found */
 	if (cnt == 1) {
-		strncpy(mic_ctx->sku_name, newnode->sku_name, SKU_NAME_LEN - 1);
+		strscpy(mic_ctx->sku_name, newnode->sku_name, SKU_NAME_LEN);
 		mic_ctx->sku_name[SKU_NAME_LEN - 1] = '\0';
 		goto cleanup;
 	}
@@ -595,7 +627,7 @@ sku_find(mic_ctx_t *mic_ctx, uint32_t device_id)
 			ret = sku_create_node(match->fuserev_low, match->fuserev_high,
 					match->memsize, match->memfreq, match->sku_name, &newnode);
 			if (ret) {
-				strncpy(mic_ctx->sku_name, invalid, SKU_NAME_LEN - 1);
+				strscpy(mic_ctx->sku_name, invalid, SKU_NAME_LEN);
 				mic_ctx->sku_name[SKU_NAME_LEN - 1] = '\0';
 				goto cleanup;
 			}
@@ -609,7 +641,7 @@ sku_find(mic_ctx_t *mic_ctx, uint32_t device_id)
 		kfree(skunode);
 	}
 	if (cnt == 1) {
-		strncpy(mic_ctx->sku_name, newnode->sku_name, SKU_NAME_LEN - 1);
+		strscpy(mic_ctx->sku_name, newnode->sku_name, SKU_NAME_LEN);
 		mic_ctx->sku_name[SKU_NAME_LEN - 1] = '\0';
 		goto cleanup;
 	}
@@ -627,7 +659,7 @@ sku_find(mic_ctx_t *mic_ctx, uint32_t device_id)
 			ret = sku_create_node(match->fuserev_low, match->fuserev_high,
 					match->memsize, match->memfreq, match->sku_name, &newnode);
 			if (ret) {
-				strncpy(mic_ctx->sku_name, invalid, SKU_NAME_LEN - 1);
+				strscpy(mic_ctx->sku_name, invalid, SKU_NAME_LEN);
 				mic_ctx->sku_name[SKU_NAME_LEN - 1] = '\0';
 				goto cleanup;
 			}
@@ -641,10 +673,10 @@ sku_find(mic_ctx_t *mic_ctx, uint32_t device_id)
 		kfree(skunode);
 	}
 	if (cnt == 1) {
-		strncpy(mic_ctx->sku_name, newnode->sku_name, SKU_NAME_LEN - 1);
+		strscpy(mic_ctx->sku_name, newnode->sku_name, SKU_NAME_LEN);
 		mic_ctx->sku_name[SKU_NAME_LEN - 1] = '\0';
 	} else {
-		strncpy(mic_ctx->sku_name, invalid, SKU_NAME_LEN - 1);
+		strscpy(mic_ctx->sku_name, invalid, SKU_NAME_LEN);
 		mic_ctx->sku_name[SKU_NAME_LEN - 1] = '\0';
 	}
 

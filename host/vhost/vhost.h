@@ -202,20 +202,8 @@ int vhost_zerocopy_signal_used(struct vhost_virtqueue *vq);
 #define vq_err(vq, fmt, ...) do {                                  \
 		pr_debug(pr_fmt(fmt), ##__VA_ARGS__);       \
 		if ((vq)->error_ctx)                               \
-				eventfd_signal((vq)->error_ctx, 1);\
+				eventfd_signal((vq)->error_ctx);\
 	} while (0)
-
-#ifndef __rcu_dereference_index_check
-#define __rcu_dereference_index_check(p, c) \
-	({ \
-	 typeof(p) _________p1 = READ_ONCE(p); \
-	 RCU_LOCKDEP_WARN(c, \
-		 "suspicious rcu_dereference_index_check()" \
-		 " usage"); \
-	 smp_read_barrier_depends(); \
-	 (_________p1); \
-	})
-#endif
 
 enum {
 	VHOST_FEATURES = (1ULL << VIRTIO_F_NOTIFY_ON_EMPTY) |
@@ -226,21 +214,13 @@ enum {
 			 (1ULL << VIRTIO_NET_F_MRG_RXBUF),
 };
 
-static inline int vhost_has_feature(struct vhost_dev *dev, int bit)
+/* This header's own struct vhost_dev keeps acked_features as a plain integer,
+ * so READ_ONCE() is what is left of rcu_dereference_index_check(), which no
+ * longer exists in include/linux/rcupdate.h; rcu_dereference() only works on
+ * pointers.  The writer holds dev->mutex, the readers are the vhost workers. */
+static inline bool vhost_has_feature(struct vhost_dev *dev, int bit)
 {
-#ifdef RHEL_RELEASE_CODE
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3,10,0))
-	unsigned acked_features = rcu_dereference_index_check(dev->acked_features, rcu_read_lock_held());
-#else
-	unsigned acked_features = rcu_dereference(dev->acked_features);
-#endif
-#else
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(4,2,0))
-	unsigned acked_features = rcu_dereference_index_check(dev->acked_features, rcu_read_lock_held());
-#else
-	unsigned acked_features = __rcu_dereference_index_check(dev->acked_features, rcu_read_lock_held());
-#endif
-#endif
+	unsigned acked_features = READ_ONCE(dev->acked_features);
 	return acked_features & (1 << bit);
 }
 

@@ -39,10 +39,10 @@
 
 static int micvcons_open(struct tty_struct * tty, struct file * filp);
 static void micvcons_close(struct tty_struct * tty, struct file * filp);
-static int micvcons_write(struct tty_struct * tty, const unsigned char *buf, 
-								int count);
-static int micvcons_write_room(struct tty_struct *tty);
-static void micvcons_set_termios(struct tty_struct *tty, struct ktermios * old);
+static ssize_t micvcons_write(struct tty_struct * tty, const u8 *buf,
+								size_t count);
+static unsigned int micvcons_write_room(struct tty_struct *tty);
+static void micvcons_set_termios(struct tty_struct *tty, const struct ktermios * old);
 static void micvcons_timeout(struct timer_list *);
 static void micvcons_throttle(struct tty_struct *tty);
 static void micvcons_unthrottle(struct tty_struct *tty);
@@ -64,7 +64,7 @@ static u16 extra_timeout = 0;
 static u8 restart_timer_flag = MICVCONS_TIMER_RESTART;
 static spinlock_t timer_list_lock;
 
-// The timer API introduced in Linux 4.14.0 includes a from_timer() macro built
+// The timer API introduced in Linux 4.14.0 includes a timer_container_of() macro built
 // atop the container_of() macro. As the kernel moves away from using
 // timer_list.data, it quasi-assumes that the timer_list struct will be
 // contained in some larger struct that also contains the data, hence this
@@ -89,18 +89,21 @@ micvcons_create(int num_bds)
 	if (micvcons_tty)
 		goto exit;
 
-	micvcons_tty = alloc_tty_driver(num_bds);
-	if (!micvcons_tty) {
-		ret = -ENOMEM;
+	/*
+	 * tty_alloc_driver() now returns an ERR_PTR, not NULL, on failure;
+	 * flags 0 matches the implicit flags of the old alloc_tty_driver(),
+	 * the driver flags are still set below as before.
+	 */
+	micvcons_tty = tty_alloc_driver(num_bds, 0);
+	if (IS_ERR(micvcons_tty)) {
+		ret = PTR_ERR(micvcons_tty);
+		micvcons_tty = NULL;
 		goto exit;
 	}
 	micvcons_tty->owner = THIS_MODULE;
 	micvcons_tty->driver_name = MICVCONS_DEVICE_NAME;
 	micvcons_tty->name = MICVCONS_DEVICE_NAME;
 	micvcons_tty->major = 0;
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(3,10,0))
-	micvcons_tty->minor_num = num_bds;
-#endif
 	micvcons_tty->minor_start = 0;
 	micvcons_tty->type = TTY_DRIVER_TYPE_SERIAL;
 	micvcons_tty->subtype = SERIAL_TYPE_NORMAL;
@@ -115,7 +118,7 @@ micvcons_create(int num_bds)
 
 	if ((ret = tty_register_driver(micvcons_tty)) != 0) {
 		printk("Failed to register vcons tty driver\n");
-		put_tty_driver(micvcons_tty);
+		tty_driver_kref_put(micvcons_tty);
 		micvcons_tty = NULL;
 		goto exit;
 	}
@@ -130,18 +133,14 @@ micvcons_create(int num_bds)
 		bd_info = (bd_info_t *)port->dp_bdinfo;
 		bd_info->bi_port = port;
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3,10,0))
 		tty_port_init(&port->port);
 		dev = tty_port_register_device(&port->port, micvcons_tty, bd, NULL);
-#else
-		dev = tty_register_device(micvcons_tty, bd, NULL);
 		if (IS_ERR(dev)) {
 			printk("Failed to register vcons tty device\n");
 			micvcons_destroy(bd);
 			ret = PTR_ERR(dev);
 			goto exit;
 		}
-#endif
 		snprintf(wq_name, sizeof(wq_name), "VCONS MIC %d", bd);
 		port->dp_wq = __mic_create_singlethread_workqueue(wq_name);
 		if (!port->dp_wq) {
@@ -161,7 +160,7 @@ exit:
 
 void micvcons_destroy(int num_bds)
 {
-	int bd, ret;
+	int bd;
 	micvcons_port_t *port;
 
 	if (!micvcons_tty)
@@ -171,12 +170,10 @@ void micvcons_destroy(int num_bds)
 		destroy_workqueue(port->dp_wq);
 		tty_unregister_device(micvcons_tty, bd);
 	}
-	ret = tty_unregister_driver(micvcons_tty);
-	put_tty_driver(micvcons_tty);
+	/* tty_unregister_driver() no longer returns a status */
+	tty_unregister_driver(micvcons_tty);
+	tty_driver_kref_put(micvcons_tty);
 	micvcons_tty = NULL;
-
-	if (ret)
-		printk(KERN_ERR "tty unregister_driver failed with code %d\n", ret);
 }
 
 static int
@@ -208,10 +205,6 @@ micvcons_open(struct tty_struct * tty, struct file * filp)
 		port->dp_reader = filp;
 		port->dp_canread = 1;
 	}
-
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(3,10,0))
-	tty->low_latency = 0;
-#endif
 
 	if (!port->dp_tty)
 		port->dp_tty = tty;
@@ -245,7 +238,7 @@ micvcons_del_timer_entry(micvcons_port_t *port)
 	if (list_empty(&timer_wrapper.timer_list_head)) {
 		restart_timer_flag = MICVCONS_TIMER_SHUTDOWN;
 		spin_unlock(&timer_list_lock);
-		del_timer_sync(&timer_wrapper.vcons_timer);
+		timer_delete_sync(&timer_wrapper.vcons_timer);
 	} else {
 		spin_unlock(&timer_list_lock);
 	}
@@ -275,8 +268,8 @@ micvcons_close(struct tty_struct * tty, struct file * filp)
 	mutex_unlock(&port->dp_mutex);
 }
 
-static int
-micvcons_write(struct tty_struct * tty, const unsigned char *buf, int count)
+static ssize_t
+micvcons_write(struct tty_struct * tty, const u8 *buf, size_t count)
 {
 	micvcons_port_t *port = (micvcons_port_t *)tty->driver_data;
 	mic_ctx_t *mic_ctx = get_per_dev_ctx(tty->index);
@@ -296,7 +289,7 @@ micvcons_write(struct tty_struct * tty, const unsigned char *buf, int count)
 	}
 	if (vcons_host_header->mic_magic != MIC_VCONS_READY)
 		goto exit;
-	bytes = micvcons_port_write(port, buf, count);
+	bytes = micvcons_port_write(port, buf, (int)count);
 	if (bytes) {
 		mic_send_hvc_intr(mic_ctx);
 		extra_timeout = 0;
@@ -308,11 +301,11 @@ exit:
 	return bytes;
 }
 
-static int
+static unsigned int
 micvcons_write_room(struct tty_struct *tty)
 {
 	micvcons_port_t *port = (micvcons_port_t *)tty->driver_data;
-	int room;
+	unsigned int room;
 
 	spin_lock_bh(&port->dp_lock);
 	if (port->dp_out)
@@ -325,7 +318,7 @@ micvcons_write_room(struct tty_struct *tty)
 }
 
 static void
-micvcons_set_termios(struct tty_struct *tty, struct ktermios * old)
+micvcons_set_termios(struct tty_struct *tty, const struct ktermios * old)
 {
 }
 
@@ -345,15 +338,9 @@ micvcons_readchars(micvcons_port_t *port)
 		ret = micscif_rb_get_next(port->dp_in, buf, get_count);
 		micscif_rb_update_read_ptr(port->dp_in);
 		if (port->dp_reader && port->dp_canread) {
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3,10,0))
 			if ((bytes_read = tty_insert_flip_string(
 					&port->port, buf, get_count)) != 0)
 				tty_flip_buffer_push(&port->port);
-#else
-			bytes_read = tty_insert_flip_string(port->dp_tty, 
-								buf, get_count);
-			tty_flip_buffer_push(port->dp_tty);
-#endif
 			bytes_total += bytes_read;
 			if (bytes_read != get_count) {
 				printk(KERN_WARNING "dropping characters: \
@@ -508,7 +495,7 @@ micvcons_wakeup_readbuf(struct work_struct *work)
 static void
 micvcons_timeout(struct timer_list *t)
 {
-	struct timer_wrapper *tm_wrap = from_timer(tm_wrap, t, vcons_timer);
+	struct timer_wrapper *tm_wrap = timer_container_of(tm_wrap, t, vcons_timer);
 	struct list_head *timer_list_ptr = &tm_wrap->timer_list_head;
 	micvcons_port_t *port;
 	u8 console_active = 0;
