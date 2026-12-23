@@ -36,9 +36,6 @@
 #include <linux/cdev.h>
 #include <linux/reboot.h>
 #include <linux/version.h>
-#if (LINUX_VERSION_CODE <= KERNEL_VERSION(2,6,34))
-#include <linux/pm_qos_params.h>
-#endif
 
 #include <mic/micscif.h>
 #include <mic/micscif_smpt.h>
@@ -263,9 +260,6 @@ static void _micscif_exit(void)
 
 	micscif_uninit_qp(&scif_dev[SCIF_HOST_NODE]);
 	iounmap(scif_dev[SCIF_HOST_NODE].mm_sbox);
-#if (LINUX_VERSION_CODE <= KERNEL_VERSION(2,6,34))
-	pm_qos_remove_requirement(PM_QOS_CPU_DMA_LATENCY, "micscif");
-#endif
 }
 
 static void micscif_exit(void)
@@ -538,15 +532,6 @@ static int micscif_init(void)
 	if ((result = register_reboot_notifier(&micscif_reboot_notifier)))
 		goto cache_destroy;
 
-#if (LINUX_VERSION_CODE <= KERNEL_VERSION(2,6,34))
-	result = pm_qos_add_requirement(PM_QOS_CPU_DMA_LATENCY, "micscif", mic_pm_qos_cpu_dma_lat);
-	if (result) {
-		printk("%s %d mic_pm_qos_cpu_dma_lat %d result %d\n",
-			__func__, __LINE__, mic_pm_qos_cpu_dma_lat, result);
-		result = 0;
-		/* Dont fail driver load due to PM QoS API. Fall through */
-	}
-#endif
 
 	return result;
 cache_destroy:

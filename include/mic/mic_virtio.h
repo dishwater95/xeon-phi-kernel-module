@@ -49,6 +49,14 @@ struct vb_shared {
 	bool update;
 	struct vring vring;
 	struct virtio_blk_config blk_config;
+	/*
+	 * The only LINUX_VERSION_CODE conditional left on purpose. `blk_config`
+	 * is the kernel's struct virtio_blk_config, and this trailing field was
+	 * how the driver kept vb_shared the right size when that struct was
+	 * smaller (before 3.6.0). A host build for a current kernel never saw it,
+	 * but a card-side build against the MPSS card kernel still would, so this
+	 * one is left to the card kernel rather than collapsed.
+	 */
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(3,6,0))
 	uint32_t unused;
 #endif

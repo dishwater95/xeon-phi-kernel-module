@@ -55,9 +55,6 @@ MODULE_INFO(build_bywhom, BUILD_BYWHOM);
 MODULE_INFO(build_ondate, BUILD_ONDATE);
 MODULE_INFO(build_scmver, BUILD_SCMVER);
 
-#if (LINUX_VERSION_CODE <= KERNEL_VERSION(2,6,34))
-#include <linux/pm_qos_params.h>
-#endif
 
 struct kmem_cache *unaligned_cache;
 mic_lindata_t mic_lindata;
@@ -91,6 +88,12 @@ bool mic_msi_enable = 1;
 module_param_named(msi, mic_msi_enable, bool, 0600);
 MODULE_PARM_DESC(mic_msi_enable, "To enable MSIx in the driver.");
 
+/*
+ * The PM QoS requirement that this value used to register was only created on
+ * kernels up to 2.6.34 (pm_qos_add_requirement(), now gone), so on a current
+ * kernel the parameter is accepted but has no effect; the module parameter is
+ * kept so existing command lines still load.
+ */
 int mic_pm_qos_cpu_dma_lat = -1;
 module_param_named(pm_qos_cpu_dma_lat, mic_pm_qos_cpu_dma_lat, int, 0600);
 MODULE_PARM_DESC(mic_pm_qos_cpu_dma_lat, "PM QoS CPU DMA latency in usecs.");
@@ -188,11 +191,8 @@ mic_fasync(int fd, struct file *filp, int on)
 	}
 
 	if (on) {
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(3, 18, 0))
-		rc = __f_setown(filp, task_pid(current), PIDTYPE_PID, 0);
-#else
+		/* __f_setown() has no return value (include/linux/fs.h:1390). */
 		__f_setown(filp, task_pid(current), PIDTYPE_PID, 0);
-#endif
 		filp->private_data = filp;
 	} else {
 		filp->private_data = NULL;
@@ -343,10 +343,12 @@ mic_probe(struct pci_dev *pdev, const struct pci_device_id *ent)
 			mic_lindata.dd_dev + 2 + mic_ctx->bd_info->bi_ctx.bi_id,
 			NULL, "mic%d", mic_ctx->bd_info->bi_ctx.bi_id);
 	err = sysfs_create_group(&mic_ctx->bd_info->bi_sysfsdev->kobj, &bd_attr_group);
+	/*
+	 * sysfs_get_dirent() has taken (parent, name) ever since sysfs moved to
+	 * kernfs (include/linux/sysfs.h:794); the extra NULL sibling argument was
+	 * only needed for the 3.14-3.17 kernels.
+	 */
 	mic_ctx->sysfs_state = sysfs_get_dirent(mic_ctx->bd_info->bi_sysfsdev->kobj.sd,
-#if (LINUX_VERSION_CODE > KERNEL_VERSION(2,6,35) && LINUX_VERSION_CODE < KERNEL_VERSION(3,14,0))
-				NULL,
-#endif
 				"state");
 
 	dev_set_drvdata(mic_ctx->bd_info->bi_sysfsdev, mic_ctx);
@@ -527,12 +529,12 @@ static struct pci_device_id mic_pci_tbl[] = {
 	{ 0, }
 };
 
-#if LINUX_VERSION_CODE > KERNEL_VERSION(2,6,31)
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3,3,0)
+/*
+ * `include/linux/device/class.h` declares `struct class`'s `devnode` as
+ * `char *(*devnode)(const struct device *dev, umode_t *mode)`, so umode_t is
+ * the only spelling there is now.
+ */
 #define MODE_T umode_t
-#else
-#define MODE_T mode_t
-#endif
 /*
  * `include/linux/device/class.h` declares `struct class`'s `devnode` callback
  * as `char *(*devnode)(const struct device *dev, umode_t *mode)`, so the
@@ -545,7 +547,6 @@ mic_devnode(const struct device *dev, MODE_T *mode)
 	return kasprintf(GFP_KERNEL, "mic/%s", dev_name(dev));
 }
 #undef MODE_T
-#endif
 
 static int __init
 mic_init(void)
@@ -592,9 +593,7 @@ mic_init(void)
 		goto init_free_region;
 	}
 
-#if LINUX_VERSION_CODE > KERNEL_VERSION(2,6,31)
 	mic_lindata.dd_class->devnode = mic_devnode;
-#endif
 
 	mic_lindata.dd_hostdev = device_create(mic_lindata.dd_class, NULL,
 					    mic_lindata.dd_dev, NULL, "ctrl");
@@ -603,9 +602,7 @@ mic_init(void)
 	ret = sysfs_create_group(&mic_lindata.dd_hostdev->kobj, &host_attr_group);
 	ret = sysfs_create_group(&mic_lindata.dd_scifdev->kobj, &scif_attr_group);
 
-#if LINUX_VERSION_CODE > KERNEL_VERSION(2,6,31)
 	mic_lindata.dd_class->devnode = NULL;
-#endif
 
 	if (micveth_init(mic_lindata.dd_hostdev))
 		printk(KERN_ERR "%s: micveth_init failed\n", __func__);
@@ -645,15 +642,6 @@ mic_init(void)
 			" data structures. PM may not work as expected."
 			" ret = %d\n", __func__, ret);
 	register_pm_notifier(&mic_pm_notifer);
-#if (LINUX_VERSION_CODE <= KERNEL_VERSION(2,6,34))
-	ret = pm_qos_add_requirement(PM_QOS_CPU_DMA_LATENCY, "mic", mic_pm_qos_cpu_dma_lat);
-	if (ret) {
-		printk(KERN_ERR "%s %d mic_pm_qos_cpu_dma_lat %d ret %d\n", 
-			__func__, __LINE__, mic_pm_qos_cpu_dma_lat, ret);
-		ret = 0;
-		/* Dont fail driver load due to PM QoS API. Fall through */
-	}
-#endif
 	return 0;
 
 clean_unregister:
@@ -685,9 +673,6 @@ mic_exit(void)
 	/* Uninit data structures for PM disconnect */
 	micpm_disconn_uninit(mic_data.dd_numdevs + 1);
 
-#if (LINUX_VERSION_CODE <= KERNEL_VERSION(2,6,34))
-	pm_qos_remove_requirement(PM_QOS_CPU_DMA_LATENCY, "mic");
-#endif
 	micscif_kmem_cache_destroy();
 	vmcore_exit();
 	micveth_exit();

@@ -19,11 +19,7 @@
 #include <linux/version.h>
 
 #include <linux/eventfd.h>
-#ifdef RHEL_RELEASE_CODE
-#include <linux/vhost.h>
-#else
 #include "./linux/vhost.h"
-#endif
 #include <linux/virtio_net.h>
 #include <linux/mm.h>
 #include <linux/mmu_context.h>

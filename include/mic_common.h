@@ -415,11 +415,7 @@ typedef struct _mic_ctx_t {
 	product_family_t	bi_family;
 	struct board_info	*bd_info;
 	sysfs_info_t		sysfs_info;
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3,14,0))
 	struct kernfs_node	*sysfs_state;
-#else
-	struct sysfs_dirent	*sysfs_state;
-#endif
 	spinlock_t		sysfs_lock;
 	mic_dma_handle_t	dma_handle;
 	uint32_t		boot_mem;
@@ -688,11 +684,10 @@ mic_signal_daemon(void)
 
 extern char *micstates[];
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3,10,0))
+/* alloc_ordered_workqueue() is the workqueue API now
+ * (include/linux/workqueue.h:519); create_singlethread_workqueue() is gone.
+ */
 #define __mic_create_singlethread_workqueue(name)	alloc_ordered_workqueue(name, 0)
-#else
-#define __mic_create_singlethread_workqueue(name)	create_singlethread_workqueue(name)
-#endif
 
 static __always_inline void
 mic_setstate(mic_ctx_t *mic_ctx, enum mic_status newstate)

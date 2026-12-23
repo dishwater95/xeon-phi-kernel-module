@@ -47,11 +47,7 @@ char *mic_vnet_modes[] = { VNET_MODES };
 /*
  *KAA: not sure when this API changed, could have been in 35.
  */
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,36)
 #define	GRRR	const
-#else
-#define GRRR	/* As nothing */
-#endif
 
 static int param_set_vnetmode(const char *val, GRRR struct kernel_param *kp)
 {
@@ -71,12 +67,10 @@ static int param_get_vnetmode(char *buffer, GRRR struct kernel_param *kp)
 
 #define param_check_vnetmode(name, p) __param_check(name, p, int)
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,36)
 struct kernel_param_ops param_ops_vnetmode = {
   .set = param_set_vnetmode,
   .get = param_get_vnetmode,
 };
-#endif /* Kernel > 2.6.36 */
 
 int mic_vnet_mode = VNET_MODE_DMA;
 module_param_named(vnet, mic_vnet_mode, vnetmode, 0400);

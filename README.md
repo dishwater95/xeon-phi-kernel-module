@@ -227,8 +227,23 @@ options using the `systool` command, sample output below.
 
 Support for the 4.19-era kernels was dropped by collapsing the
 `LINUX_VERSION_CODE` conditionals into their modern branches, so this tree now
-expects a current kernel. The API moves that required work, with the header in
-the target kernel that defines the new interface:
+expects a current kernel. The collapse covered every version conditional that
+the host build sees: `include/mic_common.h`, the `include/mic/` headers it
+pulls in, and the `host/`, `micscif/` and `dma/` sources. What went with it was
+the `<= 2.6.34` PM QoS requirement registration, the `MODE_T` and `devnode`
+guards, the pre-3.18 `__f_setown()` branch, the `sysfs_get_dirent()` sibling
+argument that only the 3.14 to 3.17 kernels needed, the `simple_strtoul()`,
+`wait->key`, `create_singlethread_workqueue()` and `struct sysfs_dirent`
+spellings, and the RHEL conditionals in `host/vhost/mic_vhost.c` and
+`host/linsysfs.c`. One conditional stays on purpose,
+`include/mic/mic_virtio.h:52`: its `uint32_t unused` field is padding that
+matched a pre-3.6 kernel's `struct virtio_blk_config`, and a card-side build
+against the MPSS card kernel may still depend on that layout. The card-side
+directories, `vnet/micveth.c` and `vnet/micveth_param.c` are not built by this
+Kbuild, so edits there are not compile-verified.
+
+The API moves that required work, with the header in the target kernel that
+defines the new interface:
 
 * Page order constants: `MAX_ORDER` is `MAX_PAGE_ORDER`/`NR_PAGE_ORDERS`
   (`include/linux/mmzone.h`).

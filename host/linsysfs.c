@@ -140,13 +140,10 @@ set_flash_update(struct device *dev, struct device_attribute *attr, const char *
 	unsigned long value;
 	int ret;
 	bd_info_t *bdi = dev_to_bdi(dev);
-#if LINUX_VERSION_CODE > KERNEL_VERSION(2,6,39)
+	/* kstrtoul() is the current spelling (include/linux/kstrtox.h:30). */
 	ret = kstrtoul(buf, 0, &value);
 	if (ret)
 		return count;
-#else
-	value = simple_strtoul(buf, NULL, 10);
-#endif
 	ret = micpm_get_reference(&bdi->bi_ctx, true);
 	if (ret)
 		return -EAGAIN;
@@ -703,13 +700,10 @@ show_interface_version(struct device *dev, struct device_attribute *attr, char *
 }
 static DEVICE_ATTR(interface_version, S_IRUGO, show_interface_version, NULL);
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,34) || \
-	defined(RHEL_RELEASE_CODE)
 extern ssize_t show_virtblk_file(struct device *dev, struct device_attribute *attr, char *buf);
 extern ssize_t store_virtblk_file(struct device *dev, struct device_attribute *attr,
 								  const char *buf, size_t count);
 static DEVICE_ATTR(virtblk_file, S_IRUGO | S_IWUSR, show_virtblk_file, store_virtblk_file);
-#endif
 
 static struct attribute *bd_attributes[] = {
 	&dev_attr_family.attr,
@@ -732,10 +726,7 @@ static struct attribute *bd_attributes[] = {
 	&dev_attr_flash_update.attr,
 	&dev_attr_log_buf_addr.attr,
 	&dev_attr_log_buf_len.attr,
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,34) || \
-	defined(RHEL_RELEASE_CODE)
 	&dev_attr_virtblk_file.attr,
-#endif
 	&dev_attr_sku.attr,
 	&dev_attr_interface_version.attr,
 
