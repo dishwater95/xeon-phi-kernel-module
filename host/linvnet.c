@@ -41,6 +41,8 @@
 #include <linux/kernel.h>
 #include "mic/micveth.h"
 
+void _micveth_process_descriptors(micveth_info_t *veth_info);
+
 #define PWR_MGMT_NO_POLL_AFTER_LINKS_UP 1
 
 /*

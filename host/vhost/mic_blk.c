@@ -41,6 +41,11 @@
 #include "vhost.h"
 #include "mic/mic_virtio.h"
 
+ssize_t show_virtblk_file(struct device *dev, struct device_attribute *attr, char *buf);
+ssize_t store_virtblk_file(struct device *dev, struct device_attribute *attr, const char *buf, size_t count);
+int mic_vhost_blk_probe(bd_info_t *bd_info);
+void mic_vhost_blk_remove(bd_info_t *bd_info);
+
 #define MIC_SECTOR_SHIFT		9
 #define MIC_SECTOR_SIZE			(1UL << MIC_SECTOR_SHIFT)
 #define VIRTIO_BLK_QUEUE_SIZE		128

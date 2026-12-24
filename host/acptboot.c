@@ -42,6 +42,8 @@
 #include <scif.h>
 #include <mic_common.h>
 
+void acptboot_getconn(struct work_struct *work);
+
 #define ACPT_BACKLOG 120
 #define ACPT_POLL_MS 2000
 

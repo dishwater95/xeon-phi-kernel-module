@@ -42,6 +42,29 @@
 #include "linux/virtio_blk.h"
 #include "mic/mic_virtio.h"
 
+int pm_reg_write(uint32_t value, mic_ctx_t *mic_ctx, uint32_t regoffset);
+int hw_idle(mic_ctx_t *mic_ctx);
+int hw_active(mic_ctx_t *mic_ctx);
+PM_IDLE_STATE get_card_state(mic_ctx_t *mic_ctx);
+PM_IDLE_STATE get_host_state(mic_ctx_t *mic_ctx);
+int set_host_state(mic_ctx_t *mic_ctx, PM_IDLE_STATE state);
+int check_card_state(mic_ctx_t *mic_ctx, PM_IDLE_STATE state);
+int check_host_state(mic_ctx_t *mic_ctx, PM_IDLE_STATE state);
+uint32_t svid_cmd_fmt(unsigned int bits);
+void set_vid(mic_ctx_t *mic_ctx, sbox_svid_control svidctrl_regval, unsigned int vidcode);
+int set_vid_knc(mic_ctx_t *mic_ctx, unsigned int vidcode);
+void print_nodemaskbuf(uint8_t *buf);
+void restore_pc6_registers(mic_ctx_t *mic_ctx, bool from_dpc3);
+void program_mclk_shutdown(mic_ctx_t *mic_ctx, bool set);
+void program_prevent_C3Exit(mic_ctx_t *mic_ctx, bool set);
+int pm_pc3_to_pc6_entry(mic_ctx_t *mic_ctx);
+int pm_pc6_exit(mic_ctx_t *mic_ctx);
+int setup_pm_dependency(void);
+int teardown_pm_dependency(void);
+int revert_idle_entry_trasaction(uint8_t *node_disc_bitmask);
+int pm_node_disconnect(uint8_t *nodemask);
+int pc6_entry_start(mic_ctx_t *mic_ctx);
+
 //few helper functions
 int pm_reg_read(mic_ctx_t *mic_ctx, uint32_t regoffset) {
 	uint32_t regval = 0;
@@ -55,10 +78,11 @@ int pm_reg_read(mic_ctx_t *mic_ctx, uint32_t regoffset) {
 
 int pm_reg_write(uint32_t value, mic_ctx_t *mic_ctx, uint32_t regoffset) {
 	int err = 0;
-if (mic_ctx->bi_family == FAMILY_ABR)
-	DBOX_WRITE(value, mic_ctx->mmio.va, regoffset);
-else if (mic_ctx->bi_family == FAMILY_KNC)
-	SBOX_WRITE(value, mic_ctx->mmio.va, regoffset);
+
+	if (mic_ctx->bi_family == FAMILY_ABR)
+		DBOX_WRITE(value, mic_ctx->mmio.va, regoffset);
+	else if (mic_ctx->bi_family == FAMILY_KNC)
+		SBOX_WRITE(value, mic_ctx->mmio.va, regoffset);
 
 	return err;
 }

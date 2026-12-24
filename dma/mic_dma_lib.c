@@ -63,6 +63,10 @@
 #include <mic/micscif_smpt.h>
 #include <mic/micsboxdefine.h>
 
+void initdmaglobalvar(void);
+void mi_mic_dma_chan_set_dstat_wb(struct mic_dma_ctx_t *dma_ctx, struct md_mic_dma_chan *chan);
+void md_mic_dma_chan_setup(struct mic_dma_ctx_t *dma_ctx, struct dma_channel *ch);
+
 MODULE_LICENSE("GPL");
 
 #ifdef MIC_IS_EMULATION

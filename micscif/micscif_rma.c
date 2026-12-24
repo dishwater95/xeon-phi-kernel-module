@@ -977,7 +977,7 @@ int micscif_unregister_window(struct reg_range_t *window)
 	{
 		window->unreg_state = OP_IN_PROGRESS;
 		send_msg = true;
-		/* fall through */
+		fallthrough;
 	}
 	case OP_IN_PROGRESS:
 	{
@@ -2057,8 +2057,7 @@ restart:
  */
 static
 void __micscif_rma_destroy_tcw(struct rma_mmu_notifier *mmn,
-						struct endpt *ep, bool inrange,
-						uint64_t start, uint64_t len)
+						bool inrange, uint64_t start, uint64_t len)
 {
 	struct list_head *item, *tmp;
 	struct reg_range_t *window;
@@ -2067,7 +2066,6 @@ void __micscif_rma_destroy_tcw(struct rma_mmu_notifier *mmn,
 	list_for_each_safe(item, tmp, &mmn->tc_reg_list) {
 		window = list_entry(item, 
 			struct reg_range_t, list_member);
-		ep = (struct endpt *)window->ep;
 		if (inrange) {
 			if (0 == len)
 				break;
@@ -2098,7 +2096,7 @@ void micscif_rma_destroy_tcw(struct rma_mmu_notifier *mmn,
 	unsigned long sflags;
 
 	spin_lock_irqsave(&ep->rma_info.tc_lock, sflags);
-	__micscif_rma_destroy_tcw(mmn, ep, inrange, start, len);
+	__micscif_rma_destroy_tcw(mmn, inrange, start, len);
 	spin_unlock_irqrestore(&ep->rma_info.tc_lock, sflags);
 }
 
@@ -2110,7 +2108,7 @@ static void __micscif_rma_destroy_tcw_ep(struct endpt *ep)
 	list_for_each_safe(item, tmp, &ep->rma_info.mmn_list) {
 		mmn = list_entry(item, 
 			struct rma_mmu_notifier, list_member);
-		__micscif_rma_destroy_tcw(mmn, ep, false, 0, 0);
+		__micscif_rma_destroy_tcw(mmn, false, 0, 0);
 	}
 	spin_unlock(&ep->rma_info.tc_lock);
 }

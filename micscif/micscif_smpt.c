@@ -37,6 +37,10 @@
 #include <mic/micscif_smpt.h>
 #if defined(HOST) || defined(WINDOWS)
 #include "mic_common.h"
+
+void add_smpt_entry(int spt, int64_t *ref, uint64_t dma_addr, int entries, mic_ctx_t *mic_ctx);
+dma_addr_t smpt_op(int bid, uint64_t dma_addr, int entries, int64_t *ref);
+int get_smpt_ref_count(int64_t *ref, dma_addr_t dma_addr, size_t size, uint64_t *smpt_start);
 #endif
 
 struct _mic_ctx_t;

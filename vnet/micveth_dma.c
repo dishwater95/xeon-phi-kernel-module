@@ -43,6 +43,13 @@
 #include "mic/micveth_dma.h"
 #include "mic/mic_macaddr.h"
 
+void list_obj_free(struct obj_list *list);
+void micvnet_msg_send_msg(struct micvnet_info *vnet_info, struct micvnet_msg *msg);
+void mic_get_serial_from_dbox(struct micvnet_info *vni, char *serialnum);
+int micvnet_setmac_from_serial(struct net_device *dev);
+int micvnet_execute_start(struct micvnet_info *vnet_info);
+void micvnet_execute_stop(struct micvnet_info *vnet_info);
+
 /* TODO: Clean up shutdown, let DMA's drain */
 
 #ifndef HOST

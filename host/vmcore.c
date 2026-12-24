@@ -58,6 +58,8 @@
 #include <linux/kcore.h>
 #include "mic_common.h"
 
+ssize_t mic_copy_oldmem_page(mic_ctx_t *mic_ctx, unsigned long pfn, char *buf, size_t csize, unsigned long offset, int userbuf);
+
 extern struct proc_dir_entry *vmcore_dir;
 
 /* Stores the physical address of elf header of crash image. */

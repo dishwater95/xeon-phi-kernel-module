@@ -42,6 +42,11 @@
 #endif
 #include "mic/micscif_map.h"
 #include "mic/micscif_intr.h"
+
+void micscif_cleanup_qp(struct micscif_dev *dev);
+bool nodemask_isvalid(uint8_t *nodemask);
+bool micscif_rmnode_msg_sent(struct list_head *node_list, uint32_t node_id);
+int micscif_execute_disconnect(uint32_t node_id, uint8_t *nodemask, struct list_head *node_list);
 #ifdef _MIC_SCIF_
 extern mic_dma_handle_t mic_dma_handle;
 #else

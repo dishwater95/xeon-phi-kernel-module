@@ -43,6 +43,8 @@
 #include <linux/mmap_lock.h>	/* mmap_read_lock()/mmap_read_unlock() */
 #include <linux/mm.h>		/* get_user_pages() */
 
+void sku_swap_list(struct list_head *in, struct list_head *out);
+
 // constants defined for flash commands for setting PCI aperture
 #define RASMM_DEFAULT_OFFSET 0x4000000
 #define RASMM_FLASH_SIZE 0x200000
@@ -322,6 +324,7 @@ send_flash_cmd(mic_ctx_t *mic_ctx, MIC_FLASH_CMD_TYPE type, void *data, uint32_t
 			status = -EINVAL;
 			goto exit;
 		}
+		fallthrough;
 
 	case RAS_CMD:
 	case RAS_CMD_INJECT_REPAIR:

@@ -35,6 +35,8 @@
 
 #include "micint.h"
 
+ssize_t mic_psmi_read(struct file *filp, char __user *buf, size_t count, loff_t *pos);
+
 int mic_psmi_open(struct file *filp)
 {
 	bd_info_t *bd_info = mic_data.dd_bi[0];

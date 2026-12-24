@@ -39,6 +39,16 @@
 #include "mic/mic_pm.h"
 #include "mic/micveth.h"
 
+void micpm_decrement_clients(void);
+void micpm_display_message(mic_ctx_t *mic_ctx, void *header, void *msg, const char *label);
+int mic_pm_send(mic_ctx_t *mic_ctx, void *msg, uint32_t len);
+int handle_pc3_ready(mic_ctx_t *mic_ctx);
+int handle_open_ack(mic_ctx_t *mic_ctx, pm_msg_pm_options *msg);
+int mic_pm_handle_message(mic_ctx_t *mic_ctx, pm_recv_msg_t *recv_msg);
+pm_recv_msg_t *pm_retrieve_msg(mic_ctx_t *mic_ctx);
+void pm_process_msg_list(mic_ctx_t *mic_ctx);
+int setup_pm_workqueues(mic_ctx_t *mic_ctx);
+
 extern int set_host_state(mic_ctx_t *mic_ctx, PM_IDLE_STATE state);
 extern int pc6_entry_start(mic_ctx_t *mic_ctx);
 

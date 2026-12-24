@@ -46,6 +46,9 @@
 #endif
 #include "mic/micscif_map.h"
 
+int _scif_send(scif_epd_t epd, void *msg, int len, int flags);
+int _scif_recv(scif_epd_t epd, void *msg, int len, int flags);
+
 #define SCIF_MAP_ULIMIT 0x40
 
 bool mic_ulimit_check = 0;
@@ -167,6 +170,7 @@ __scif_close(scif_epd_t epd)
 	switch (oldstate) {
 	case SCIFEP_ZOMBIE:
 		BUG_ON(SCIFEP_ZOMBIE == oldstate);
+		fallthrough;
 	case SCIFEP_CLOSED:
 	case SCIFEP_DISCONNECTED:
 		spin_unlock_irqrestore(&ep->lock, sflags);
@@ -597,6 +601,7 @@ __scif_listen(scif_epd_t epd, int backlog)
 	switch (ep->state) {
 	case SCIFEP_ZOMBIE:
 		BUG_ON(SCIFEP_ZOMBIE == ep->state);
+		fallthrough;
 	case SCIFEP_CLOSED:
 	case SCIFEP_CLOSING:
 	case SCIFEP_CLLISTEN:
@@ -902,6 +907,7 @@ __scif_connect(scif_epd_t epd, struct scif_portID *dst, bool non_block)
 	switch (ep->state) {
 	case SCIFEP_ZOMBIE:
 		BUG_ON(SCIFEP_ZOMBIE == ep->state);
+		fallthrough;
 
 	case SCIFEP_CLOSED:
 	case SCIFEP_CLOSING:
@@ -942,7 +948,7 @@ __scif_connect(scif_epd_t epd, struct scif_portID *dst, bool non_block)
 			ep->port.node = ms_info.mi_nodeid;
 			ep->conn_async_state = ASYNC_CONN_IDLE;
 		}
-		/* Fall through */
+		fallthrough;
 	case SCIFEP_BOUND:
 		/*
 		 * If a non-blocking connect has been already initiated (conn_async_state

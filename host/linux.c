@@ -42,6 +42,10 @@
 #include "mic/mic_pm.h"
 #include "mic/micveth.h"
 
+int mic_mmap(struct file *f, struct vm_area_struct *vma);
+unsigned int mic_poll(struct file *f, poll_table *wait);
+int mic_flush(struct file *f, fl_owner_t id);
+
 /*
  * kbuild 6.9+ warns when a module has no MODULE_DESCRIPTION(), and the
  * Makefile in this directory used to strip MODULE_DESCRIPTION() from sources

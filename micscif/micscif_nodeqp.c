@@ -41,6 +41,9 @@
 #include "mic_common.h"
 #include "mic/micscif_map.h"
 
+int micscif_setup_host_qp(mic_ctx_t *mic_ctx, struct micscif_dev *scifdev);
+void micscif_removehost_respose(struct micscif_dev *scifdev, struct nodemsg *msg);
+
 #define SBOX_MMIO_LENGTH	0x10000
 /* FIXME: HW spefic, define someplace else */
 /* SBOX Offset in MMIO space */

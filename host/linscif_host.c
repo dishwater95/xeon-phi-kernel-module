@@ -40,6 +40,11 @@
 #include "mic/micscif_nm.h"
 #include "micint.h"
 
+int micscif_host_doorbell_intr_handler(mic_ctx_t *mic_ctx, int doorbell);
+int scif_get_node_status(int node_id);
+struct scatterlist *micscif_p2p_mapsg(void *va, int page_size, int page_cnt);
+void micscif_p2p_freesg(struct scatterlist *sg);
+
 struct micscif_info ms_info;
 struct micscif_dev scif_dev[MAX_BOARD_SUPPORTED + 1];
 

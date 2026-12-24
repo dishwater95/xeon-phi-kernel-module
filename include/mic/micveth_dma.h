@@ -253,7 +253,7 @@ int micvnet_init(struct device *dev);
 void micvnet_exit(void);
 int micvnet_probe(mic_ctx_t *mic_ctx);
 void micvnet_remove(mic_ctx_t *mic_ctx);
-int micvnet_xmit(struct sk_buff *skb, struct net_device *dev);
+netdev_tx_t micvnet_xmit(struct sk_buff *skb, struct net_device *dev);
 
 int micvnet_start(mic_ctx_t *mic_ctx);
 void micvnet_stop(mic_ctx_t *mic_ctx);

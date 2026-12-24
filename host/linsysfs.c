@@ -39,6 +39,13 @@
 #include <linux/kernel.h>
 #include "mic/micveth.h"
 
+bd_info_t *dev_to_bdi(struct device *dev);
+uint32_t bd_sbox_read(bd_info_t *bdi, uint32_t offset);
+ssize_t show_sbox_register(struct device *dev, struct device_attribute *attr, char *buf);
+ssize_t show_flash_update(struct device *dev, struct device_attribute *attr, char *buf);
+ssize_t show_meminfo(struct device *dev, struct device_attribute *attr, char *buf);
+ssize_t show_sku(struct device *dev, struct device_attribute *attr, char *buf);
+
 #define SBOX_SCR9_VENDORID(x)	((x) & 0xf)
 #define SBOX_SCR9_REVISION(x)	(((x) >> 4) & 0xf)
 #define SBOX_SCR9_DENSITY(x)	(((x) >> 8) & 0x3)

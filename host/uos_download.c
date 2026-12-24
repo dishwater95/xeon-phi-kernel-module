@@ -44,6 +44,22 @@
 #include <linux/proc_fs.h>
 #include "mic/micveth.h"
 
+void get_uos_loadoffset(uint8_t *mmio_va, uint32_t *uos_load_offset);
+void get_uos_reserved_size(uint8_t *mmio_va, uint32_t adapter_memsize, uint32_t *uos_reserve_size);
+void get_apic_id(uint8_t *mmio_va, uint32_t *apic_id);
+void set_uos_size(uint8_t *mmio_va, uint32_t uos_size);
+void set_uos_reserved_size(uint8_t *mmio_va, uint32_t uos_reserved_size);
+int load_uos_into_gddr(mic_ctx_t *mic_ctx, char *imgname, uint32_t *uos_size, uint64_t *uos_cmd_offset);
+int load_initramfs(mic_ctx_t *mic_ctx, char *initramfsname, uint32_t *initramfs_image, uint32_t *initramfs_size);
+int load_command_line(mic_ctx_t *mic_ctx, uint64_t uos_cmd_offset);
+int notify_uosboot(mic_ctx_t *mic_ctx, uint32_t uos_size);
+void reset_timer(struct timer_list *arg);
+int mic_shutdown_host_doorbell_intr_handler(mic_ctx_t *mic_ctx, int doorbell);
+int set_ramoops_pa(mic_ctx_t *mic_ctx);
+void ramoops_probe(mic_ctx_t *mic_ctx);
+void ramoops_init(void);
+void vmcore_init(void);
+
 
 #define APERTURE_SEGMENT_SIZE   ((1) * 1024 * 1024 * 1024ULL)
 
