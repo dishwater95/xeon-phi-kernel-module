@@ -544,6 +544,16 @@ static struct pci_device_id mic_pci_tbl[] = {
 static char *
 mic_devnode(const struct device *dev, MODE_T *mode)
 {
+	/*
+	 * Give the mic character devices world read/write access. libscif
+	 * opens /dev/mic/scif and the COI/native offload tools run as an
+	 * unprivileged user; without setting the mode here the nodes fall
+	 * back to the 0600 root:root default, scif_open() fails with EACCES,
+	 * and COIEngineGetCount() reports zero engines even though the card
+	 * is online. mic_open() itself does no capability check, so the node
+	 * permissions are the only gate.
+	 */
+	*mode = 0666;
 	return kasprintf(GFP_KERNEL, "mic/%s", dev_name(dev));
 }
 #undef MODE_T
